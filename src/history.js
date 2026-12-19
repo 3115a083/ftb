@@ -1,15 +1,22 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "./db.js";
-import { today, recordGame } from "./matchday.js";
+import { today, recordGame, levels, metricsFor } from "./matchday.js";
 import { transact } from "./transactions.js";
-import { requireThat } from "./rules.js";
+import { requireThat, METRICS } from "./rules.js";
 import { parseDate, displayDate } from "./dates.js";
 
 const person = z.number().int().positive().max(2147483647);
 const team = z.array(person).min(1).max(20);
+const count = z.number().int().min(0).max(10000).optional();
+const measurement = z.strictObject({
+  person, hits: count, misses: count, received: count, distributed: count,
+  empty_round: z.number().int().min(1).max(10000).optional(),
+});
 const game = z.strictObject({
   date: z.iso.date(),
+  profile: z.enum(["simple", "standard", "advanced"]).optional(),
+  measurements: z.array(measurement).max(40).optional(),
   a: team,
   b: team,
   winner: z.enum(["A", "B"]),
@@ -39,7 +46,7 @@ async function inspect(c, data) {
     requireThat(names.has(id), "Spieler fehlt.");
     return names.get(id);
   };
-  const games = [];
+  const games = [], profiles = new Map();
   for (const raw of data.games) {
     const g = {
       ...raw,
@@ -82,7 +89,21 @@ async function inspect(c, data) {
     const day = (
       await c.query("SELECT profile FROM turbo_days WHERE played_on=$1", [date])
     ).rows[0];
-    games.push({ ...g, profile: day?.profile || "simple" });
+    const profile = day?.profile || profiles.get(date) || g.profile || "simple";
+    requireThat(!g.profile || g.profile === profile, "Erfassung am selben Spieltag muss übereinstimmen.");
+    profiles.set(date, profile);
+    lines[lines.length-1] += " · " + levels[profile];
+    const values = {}, roster = [...g.a, ...g.b];
+    for (const {person, ...metrics} of g.measurements || []) {
+      const index = roster.indexOf(person), keys = Object.keys(metrics);
+      requireThat(index >= 0 && !values[index] && keys.length &&
+        keys.every(k => metricsFor(profile).includes(k)), "Messwerte passen nicht zu Person oder Profil.");
+      values[index] = metrics;
+      lines[lines.length-1] += "\n" + name(person) + " · " +
+        keys.map(k => METRICS[k].label + " " + metrics[k]).join(", ");
+    }
+    requireThat(lines[lines.length-1].length < 3600, "Für die Vorschau zu viele Werte pro Spiel.");
+    games.push({ ...g, profile, values });
   }
   for (const x of data.balances) {
     requireThat(

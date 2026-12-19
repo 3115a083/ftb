@@ -538,3 +538,37 @@ test('Team bot completes the day wizard, advances rounds and saves without a sec
  assert.match(msg.text,/Sieger: Alice/);
  const m=(await db.query("SELECT * FROM match_ops WHERE status='finished'")).rows[0];assert.equal(m.current_round,2);
 });
+
+test('Invited Turbo member signs in without a manual website account and loses access after revocation',async()=>{
+ const {confirmWebLogin}=await import('../src/site-auth.js');
+ await db.query("UPDATE event_control SET mode='turbo',site_methods='[\"telegram\"]' WHERE id=1");
+ process.env.TELEGRAM_BOT_USERNAME='FtbTestBot';
+ await loginServer(async base=>{
+  const r=await fetch(base+'/login'),csrf=formToken(await r.text()),cookie=cookiePair(r);
+  const post=(path,c,data)=>fetch(base+path,{method:'POST',headers:{cookie:c,origin:base},body:new URLSearchParams({csrf,...data})});
+  const start=await post('/login/telegram',cookie,{});
+  const token=/data-token="([\w-]+)"/.exec(await start.text())[1];
+  await assert.rejects(()=>confirmWebLogin(token,55,true),/freigegeben/);
+  const invite=await inviteTeam(1,true);
+  await joinTeam({id:55,first_name:'Test'},invite.token);
+  await confirmWebLogin(token,55,false);
+  await confirmWebLogin(token,55,true);
+  const finish=await post('/login/telegram/check',cookie+'; '+cookiePair(start),{token});
+  assert.equal((await finish.json()).ready,true);
+  const visit=()=>fetch(base+'/statistik',{redirect:'manual',headers:{cookie:cookiePair(finish)}});
+  assert.equal((await visit()).status,200);
+  await db.query("UPDATE staff SET role='revoked' WHERE telegram_id=55");
+  assert.match((await visit()).headers.get('location'),/^\/login/);
+ });
+});
+test('History import previews the day profile and assigns measured values to the named participant',async()=>{
+ const {alice,bob}=await fixture();
+ const game={date:'2020-03-01',a:[bob.id],b:[alice.id],winner:'B',measurements:[{person:alice.id,hits:3,misses:1}]};
+ await assert.rejects(()=>draftHistory(1,{games:[{...game,profile:'standard'}]}),/Messwerte/);
+ const {draft}=await draftHistory(1,{games:[{...game,profile:'advanced'}]});
+ const v=await previewDraft(1,draft);
+ assert.match(v.lines[0],/Erweitert/);assert.match(v.lines[0],/Treffer 3/);
+ await finishDraft(1,draft,v.version,key());
+ assert.equal((await dayInfo(game.date)).profile,'advanced');
+ assert.equal((await turboStats(null,db,{year:'2020'})).rows.find(r=>r.id===alice.id).metrics.hits,3);
+});

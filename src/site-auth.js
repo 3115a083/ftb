@@ -44,9 +44,12 @@ export async function confirmWebLogin(token,user,approve=false){
  requireThat(/^[\w-]{32}$/.test(token),'Anmeldung ungültig.');
  const config=await siteConfig();requireThat(config.site_methods.includes('telegram'),'Telegram-Anmeldung ist deaktiviert.');
  const member=config.mode==='turbo'&&(await db.query("SELECT 1 FROM staff WHERE telegram_id=$1 AND role<>'revoked'",[String(user)])).rowCount;
- if(member)await db.query("INSERT INTO site_accounts(telegram_id,team_member) VALUES($1,true) ON CONFLICT(telegram_id) DO NOTHING",[String(user)]);
- const account=(await db.query('SELECT * FROM site_accounts WHERE telegram_id=$1 AND active',[String(user)])).rows[0];requireThat(account&&(!account.team_member||member),'Für diese Telegram-ID ist kein Website-Zugang freigegeben.');
  const challenge=(await db.query('SELECT * FROM site_challenges WHERE token_hash=$1 AND expires_at>now() AND epoch=$2',[digest(token),config.site_epoch])).rows[0];requireThat(challenge&&!challenge.approved,'Anmeldung abgelaufen oder bereits bestätigt.');
+ if(member)await db.query(`INSERT INTO site_accounts(username,telegram_id,team_member)
+ SELECT 'Team · '||left(display_name,50)||' · '||$2,telegram_id,true FROM staff
+ WHERE telegram_id=$1 AND role<>'revoked' AND NOT EXISTS(SELECT 1 FROM site_accounts WHERE telegram_id=$1)
+ ON CONFLICT(telegram_id) DO NOTHING`,[String(user),fresh().slice(0,10)]);
+ const account=(await db.query('SELECT * FROM site_accounts WHERE telegram_id=$1 AND active',[String(user)])).rows[0];requireThat(account&&(!account.team_member||member),'Für diese Telegram-ID ist kein Website-Zugang freigegeben.');
  if(approve){const r=await db.query('UPDATE site_challenges SET approved=true,account_id=$1,account_version=$2,telegram_id=$3 WHERE token_hash=$4 AND NOT approved AND expires_at>now()',[account.id,account.version,String(user),digest(token)]);requireThat(r.rowCount,'Anmeldung bereits bearbeitet.');}
  return {code:token.slice(-6).toUpperCase(),site:process.env.SITE_URL||'FTB'};
 }

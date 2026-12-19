@@ -68,6 +68,14 @@ Die Beispielwerte in .env ergänzen und anpassen. Ein freigeschaltetes Konto, Sc
 docker compose -f compose.deploy.yaml -f compose.mcp.yaml up -d --wait
 ```
 
+Für prepare_history sind bis zu 100 Einträge pro Entwurf möglich. Spieler-IDs zuerst mit players abfragen. Beispiel für ein einzelnes Spiel mit optionalen Werten einer Person.
+
+```json
+{"games":[{"date":"2025-07-12","profile":"advanced","a":[1],"b":[2],"winner":"A","measurements":[{"person":1,"hits":3,"misses":1}]}]}
+```
+
+Profile sind simple, standard und advanced. Wenn das Profil fehlt, gilt das bestehende Tagesprofil, sonst simple. Eine reine Jahresbilanz ohne Einzelspiele kann als {"balances":[{"person":1,"year":2024,"wins":12,"losses":5}]} vorgeschlagen werden. Ein Jahr mit Altbilanz ist für diese Person für weitere Einzelspiele gesperrt. Vor der Bestätigung die Vorschau vollständig prüfen.
+
 ## Sicherung und Updates
 
 Vor Änderungen Schreibvorgänge beenden. Im Wartungsfenster Gateway, Turnier, Turbo und ggf. MCP stoppen, db laufen lassen. Mit sh tools/backup.sh drei separate PostgreSQL-Archive erzeugen. Das Skript prüft die Inhaltsverzeichnisse. Die Archive, den Git-Stand und die .env getrennt verschlüsselt extern sichern. Keine automatische Aufbewahrungsregel. Ein Restore-Test in einer frischen, isolierten Installation mit initialisierter db und gestoppten Apps ist empfohlen.
