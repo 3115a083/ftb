@@ -1,3 +1,4 @@
+import {importMenu} from './history.js';
 import {imageBytes} from './media.js';
 import {dayMenu} from './day-menu.js';
 import {levels,joinTeam} from './matchday.js';
@@ -61,7 +62,7 @@ export function createBotController(bot,{username}={}){
     const active=matches.filter(m=>m.profile&&BUSY.includes(m.status));
     rows.unshift([button('▶ Jetzt spielen','day:live'),button('📝 Spiel nachtragen','day:past')],[button('Spieler hinzufügen','day:person'),button('Spieltage','day:history')],[button('Jahreswertung','annual')]);
     if(active.length)rows.unshift([button('Laufende Spiele ('+active.length+')','list:active:0')]);
-    if(a.role==='admin')rows.push([button('Team einladen','day:invite'),button('Link widerrufen','day:revoke')]);
+    if(a.role==='admin')rows.push([button('Importentwürfe','imports')],[button('Team einladen','day:invite'),button('Link widerrufen','day:revoke')]);
   }
   rows.push([button('Hilfe','help')]);return send(chat,text,rows);
  }
@@ -167,7 +168,7 @@ export function createBotController(bot,{username}={}){
    if(subjects.length)rows.push([button('Letzte eigene Eingabe zurücknehmen',`metric:${m.id}:0:_:undo`)]);
   }
   if(m.status==='pending'&&isLead)rows.push([button('Ergebnis freigeben',`approve:${m.id}:${m.version}`)],[button('Gewinner korrigieren',`correct:${m.id}`),button('Zurückgeben',`return:${m.id}:${m.version}`)]);
-  if(m.status==='finished'&&isLead)rows.push([button('Ergebnis reparieren',`repair:${m.id}`)]);
+  if(m.status==='finished'&&isLead&&!m.profile)rows.push([button('Ergebnis reparieren',`repair:${m.id}`)]);
   if(BUSY.includes(m.status)&&(controller||participant))rows.push([button('Problem melden',`problem:${m.id}`)]);
   if(!m.profile&&isLead&&BUSY.includes(m.status))rows.push([button('Weitere Aktionen',`more:${m.id}`)]);
   rows.push(back('list:mine:0','Meine Spiele'),back());
@@ -186,11 +187,15 @@ export function createBotController(bot,{username}={}){
  async function websiteSettings(chat,id,p,a){
   requireThat(a?.role==='admin','Nur Administratoren.');const config=await siteConfig();
   const save=(v,k)=>configureSite(id,{...v,version:config.site_version},k);
-  if(p[0]==='webconfig')return send(chat,`Instanz: ${config.mode==='turbo'?'Turbo':'Teamturnier'}\nZeitzone: ${config.timezone}\nWebsite: ${config.site_methods.join(', ')||'öffentlich'}\nMindestspiele Jahreswertung: ${config.turbo_min_games}`,[[button('Modus wählen','wc:mode'),button('Zeitzone','wc:timezone')],[button('Anmeldearten kombinieren','wc:methods')],[button('Seitenpasswort ändern','wc:password')],[button('Website-Benutzer','webusers')],[button('Mindestspiele Jahreswertung','wc:minGames')],[button('Tiebreaker Jahreswertung','wc:ties')],[button('Alle Website-Sitzungen widerrufen','wc:revoke')],[button('Andere Spiele abschließen','list:other:0')],back('manage')]);
-  if(p[0]==='webusers'){const users=(await db.query('SELECT id,username,active FROM site_accounts ORDER BY id')).rows;const page=num(p[1]||0);return send(chat,'Website-Zugänge vergeben keine Verwaltungsrechte.',[...users.slice(page*8,page*8+8).map(u=>[button(u.username+(u.active?' · aktiv':' · gesperrt'),`webuser:${u.id}:${u.active?'off':'on'}`)]),...pagination('webusers',page,users.length),[button('Passwortkonto anlegen / ändern','wc:account'),button('Telegram-ID freigeben','wc:telegram')],back('webconfig')]);}
+  if(p[0]==='webconfig')return send(chat,`Instanz: ${config.mode==='turbo'?'Turbo':'Teamturnier'}\nZeitzone: ${config.timezone}\nWebsite: ${config.site_methods.join(', ')||'öffentlich'}\nMindestspiele Jahreswertung: ${config.turbo_min_games}`,[[button('Modus wählen','wc:mode'),button('Zeitzone','wc:timezone')],[button('Anmeldearten kombinieren','wc:methods')],...(config.mode==='turbo'?[[button('Öffentliche Bereiche','wc:sections')]]:[]),[button('Seitenpasswort ändern','wc:password')],[button('Website-Benutzer','webusers')],[button('Mindestspiele Jahreswertung','wc:minGames')],[button('Tiebreaker Jahreswertung','wc:ties')],[button('Alle Website-Sitzungen widerrufen','wc:revoke')],[button('Andere Spiele abschließen','list:other:0')],back('manage')]);
+  if(p[0]==='webusers'){const users=(await db.query("SELECT id,coalesce(username,'Telegram-Konto '||id) username,active FROM site_accounts ORDER BY id")).rows;const page=num(p[1]||0);return send(chat,'Website-Zugänge vergeben keine Verwaltungsrechte.',[...users.slice(page*8,page*8+8).map(u=>[button(u.username+(u.active?' · aktiv':' · gesperrt'),`webuser:${u.id}:${u.active?'off':'on'}`)]),...pagination('webusers',page,users.length),[button('Passwortkonto anlegen / ändern','wc:account'),button('Telegram-ID freigeben','wc:telegram')],back('webconfig')]);}
   if(p[0]==='webuser')return simple(chat,id,'Website-Zugang ändern',[],(v,k)=>saveSiteAccount(id,{id:num(p[1]),active:p[2]==='on'},k),{role:'admin',summary:async()=>`Konto ${(await db.query('SELECT username FROM site_accounts WHERE id=$1',[num(p[1])])).rows[0]?.username||'Unbekannt'} ${p[2]==='on'?'aktivieren':'sperren und Sitzungen widerrufen'}.`});
   if(p[1]==='mode')return simple(chat,id,'Instanzmodus wählen',[{key:'mode',label:'Modus',choices:[{label:'Teamturnier',value:'classic'},{label:'Turbo',value:'turbo'}]}],save,{role:'admin',summary:v=>`Website und Bot zeigen ${v.mode==='turbo'?'Turbo':'Teamturnier'}. Ein Wechsel ist nur ohne laufende oder zugewiesene Spiele möglich. Bestehende Daten bleiben erhalten.`});
   if(p[1]==='timezone')return simple(chat,id,'Zeitzone',[{key:'timezone',label:'IANA-Zeitzone, z. B. Europe/Berlin'}],save,{role:'admin'});
+  if(p[1]==='sections'){
+    requireThat(config.site_methods.length,'Zuerst eine Anmeldeart aktivieren. Ohne Anmeldung sind alle Inhalte öffentlich.');
+    return simple(chat,id,'Öffentliche Bereiche',[{key:'sections',label:'Ohne Anmeldung sichtbar. Leer = alles geschützt. Spiele und Downloads enthalten Namen und Einzelwerte.',type:'multi',optional:true,choices:[{value:'ranking',label:'Jahresrangliste mit Namen'},{value:'matches',label:'Live, Spielplan und Begegnungen'},{value:'people',label:'Personen und Werte'},{value:'exports',label:'PDF und CSV mit Einzelwerten'},{value:'rules',label:'Regelwerk'}]}],save,{role:'admin',initial:{sections:config.public_sections}});
+  }
   if(p[1]==='methods')return simple(chat,id,'Website-Zugang',[{key:'methods',label:'Anmeldearten, leer = öffentlich',type:'multi',optional:true,choices:[{label:'Gemeinsames Seitenpasswort',value:'password'},{label:'Benutzername und Passwort',value:'account'},{label:'Telegram mit Browser-Bestätigung',value:'telegram'}]}],save,{role:'admin',initial:{methods:config.site_methods},summary:v=>`Zugang: ${(v.methods||[]).join(', ')||'Öffentlich ohne Anmeldung'}. Bei geänderten Anmeldearten werden alle bisherigen Browser-Sitzungen widerrufen. PDF und CSV erhalten denselben Zugangsschutz.`});
   if(p[1]==='password')return ask(chat,id,{role:'admin',title:'Seitenpasswort ändern',fields:[{key:'password',label:'12 bis 200 Zeichen, Nachricht wird gelöscht. Getrennt vom Helferpasswort.',secret:true}],submit:async(v,k)=>{await save(v,k);return finish(chat,id,'Seitenpasswort geändert. Browser-Sitzungen widerrufen. Anmeldeart bei Bedarf aktivieren.');}});
   if(p[1]==='ties')return simple(chat,id,'Tiebreaker Jahreswertung',[{key:'tiebreakers',label:'Metriken in Reihenfolge auswählen. Leer = nur Siegquote.',type:'multi',optional:true,choices:Object.entries(METRICS).map(([value,m])=>({label:m.label,value}))}],save,{role:'admin',initial:{tiebreakers:config.turbo_tiebreakers}});
@@ -212,6 +217,7 @@ export function createBotController(bot,{username}={}){
   requireThat(a,'Bitte zuerst anmelden.');
   if(draftFor(id))drafts.delete(String(id));
   if(p[0]==='home')return home(chat,id);
+  if(p[0]==='imports')return importMenu({chat,id,p,a,send,button,back,key:'callback:'+q.id});
   if(p[0]==='day')return dayMenu({chat,id,p,a,send,ask,button,back,username,key:'callback:'+q.id,peopleChoices,showMatch,guestList});
   if(p[0]==='help')return send(chat,'Bedienung: /start öffnet die Übersicht. /spiele zeigt deine Begegnungen. /abbrechen verwirft einen Eingabedialog. Schnellaktionen zählen einzelne Werte. Erst Leitungsfreigaben veröffentlichen Ergebnisse. Gäste gelten nur für die jeweilige Turbo-Begegnung.',[back()]);
   if(p[0]==='list')return showList(chat,id,p[1],num(p[2]));
@@ -421,7 +427,7 @@ export function createBotController(bot,{username}={}){
    const team=/^\/start(?:@\w+)? team_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);
    if(team&&team[1]===(process.env.INSTANCE_ID||'local'))return send(chat,'Turbo-Team beitreten? Du kannst danach Spiele erfassen.',[[button('Team beitreten','acceptTeam:'+team[2])],back('abort','Abbrechen')]);
    if(command==='start'&&/^\/start(?:@\w+)? web_/.test(text)){const token=/^\/start(?:@\w+)? web_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);requireThat(token&&token[1]===(process.env.INSTANCE_ID||'local'),'Anmeldung gehört zu einer anderen Instanz.');const preview=await confirmWebLogin(token[2],id);return send(chat,`Website-Anmeldung für ${preview.site}\nBrowser-Code: ${preview.code}\nNur bestätigen, wenn du diese Anmeldung selbst im Browser begonnen hast und der Code dort übereinstimmt.`,[[button('Meine Browser-Anmeldung bestätigen','wl:'+token[2])]]);}
-   const routes={start:'home',spiele:'list:mine:0',teams:'teams',turnier:'tournament',seite:'page',verwaltung:'manage',hilfe:'help',abbrechen:'abort'};
+   const routes={importe:'imports',start:'home',spiele:'list:mine:0',teams:'teams',turnier:'tournament',seite:'page',verwaltung:'manage',hilfe:'help',abbrechen:'abort'};
    if(routes[command]){
     const f=draftFor(id);if(f&&command!=='abbrechen')return send(chat,'Du hast einen ungespeicherten Dialog. Fortsetzen oder verwerfen?',[[button('Dialog fortsetzen',`form:continue:${f.nonce}`)],[button('Verwerfen und Übersicht öffnen','abort')]]);
     return callback({id:'command:'+chat+':'+m.message_id,from:m.from,message:m,data:routes[command]});

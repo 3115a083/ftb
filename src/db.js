@@ -78,7 +78,7 @@ export async function migrate() {
   const catalogClient=await db.connect();try{await catalogClient.query('BEGIN');await catalogClient.query('SELECT id FROM event_control WHERE id=1 FOR UPDATE');await ensureCatalog(catalogClient);await catalogClient.query('COMMIT');}catch(e){await catalogClient.query('ROLLBACK');throw e;}finally{catalogClient.release();}
   const initialMode=process.env.INSTANCE_MODE||'classic';
   if(!['classic','turbo'].includes(initialMode))throw Error('INSTANCE_MODE muss classic oder turbo sein.');
-  await db.query('UPDATE event_control SET mode=$1,mode_initialized=true WHERE id=1 AND NOT mode_initialized',[initialMode]);
+  await db.query('UPDATE event_control SET mode=$1,mode_initialized=true,site_methods=CASE WHEN $2 THEN $3::jsonb ELSE site_methods END WHERE id=1 AND NOT mode_initialized',[initialMode,initialMode==='turbo'&&process.env.TURBO_PRIVATE==='1',JSON.stringify(['telegram'])]);
   for (const id of (process.env.TELEGRAM_ADMIN_IDS || '').split(',').map(x=>x.trim()).filter(x=>/^\d+$/.test(x))) {
     await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES($1,$2,'admin') ON CONFLICT DO NOTHING", [id, 'Administration']);
   }

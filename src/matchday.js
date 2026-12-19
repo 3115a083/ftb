@@ -113,6 +113,15 @@ export async function recordGame(c, id, v) {
       ).rowCount === ids.length,
     "Person doppelt oder nicht aktiv.",
   );
+  requireThat(
+    !(
+      await c.query(
+        "SELECT 1 FROM annual_balances WHERE year=$1 AND person_id=ANY($2::int[])",
+        [date.slice(0, 4), ids],
+      )
+    ).rowCount,
+    "Für dieses Jahr wurde bereits eine Gesamtbilanz importiert.",
+  );
   const m = (
     await c.query(
       `INSERT INTO match_ops(session_id,played_on,status,helper_id,winning_side,recorded_later,started_at,reporter_id,approved_by)

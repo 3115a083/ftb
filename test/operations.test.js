@@ -477,3 +477,64 @@ test('Last qualifying slot cannot be decided alphabetically',async()=>{
  await setup(1,'wildcard',{signature:w.signature,ids:[chosen]},key());
  assert.equal((await qualificationPlan()).qualified.at(-1).id,chosen);
 });
+
+import {draftHistory,previewDraft,finishDraft} from '../src/history.js';
+import {insights} from '../src/insights.js';
+test('Historical balances and games only apply on explicit bot decision, once, without fabricated matches',async()=>{
+ const {alice,bob}=await fixture();
+ const data={games:[{date:'2020-04-04',a:[alice.id],b:[bob.id],winner:'A'}],balances:[{year:2019,person:alice.id,wins:21,losses:4}]};
+ const {draft}=await draftHistory(1,data);
+ const v=await previewDraft(1,draft);
+ const stats=year=>turboStats(null,db,{year});
+ assert.equal((await stats('2020')).rows.length,0);
+ await assert.rejects(()=>finishDraft(3,draft,v.version,key()),/Administration/);
+ await assert.rejects(()=>finishDraft(1,draft,'stale',key()),/geändert/);
+ await finishDraft(1,draft,v.version,key());
+ assert.equal((await stats('2019')).rows[0].played,25);
+ assert.equal((await insights(alice.id,{year:'2019'})).games,0);
+ assert.equal((await insights(alice.id,{year:'2020'})).against[0].wins,1);
+ await assert.rejects(()=>finishDraft(1,draft,v.version,key()),/erledigt/);
+ await assert.rejects(()=>saveGame(1,{date:'2019-01-02',a:[alice.id],b:[bob.id],winner:'A',profile:'simple'},key()),/Gesamtbilanz/);
+});
+test('Restricted public leaderboard never exposes history or exports',async()=>{
+ const {configureSite}=await import('../src/site-control.js');
+ const {alice,bob}=await fixture();
+ await saveGame(3,{date:await today(),a:[alice.id],b:[bob.id],profile:'advanced',winner:'A',values:{0:{hits:3,misses:1}}},key());
+ const detail=await insights(alice.id);
+ assert.equal(detail.hits,3);assert.equal(detail.attempts,4);
+ await configureSite(1,{methods:['telegram'],sections:['ranking']},key());
+ await loginServer(async base=>{
+  const r=await fetch(base+'/statistik');assert.equal(r.status,200);const html=await r.text();
+  assert.match(html,/Alice/);assert.doesNotMatch(html,/Trefferquote|Strafbiere|\/personen\/Alice/);
+  for(const path of ['/statistik/gesamt.csv','/statistik/gesamt.pdf','/personen/Alice','/spielplan'])assert.equal((await fetch(base+path,{redirect:'manual'})).status,302);
+  assert.equal((await fetch(base+'/api/live')).status,401);
+ });
+});
+test('MCP validates audience and admin and returns only pseudonyms with read scope',async()=>{
+ const {createMcpApp}=await import('../src/mcp.js');
+ const {generateKeyPair,SignJWT}=await import('jose');
+ const {publicKey,privateKey}=await generateKeyPair('ES256');
+ const origin='https://mcp.example.org',issuer='https://auth.example.org';
+ const {game}=await fixture();
+ await matchAction(1,game.id,'report',{side:'A'},key());await matchAction(1,game.id,'approve',{},key());
+ const app=createMcpApp({MCP_ORIGIN:origin,MCP_ISSUER:issuer,MCP_SUBJECT:'alice',MCP_ADMIN_ID:'1'},publicKey);
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ try{
+ const req=async(aud,tool)=>{const token=await new SignJWT({scope:'stats:read'}).setProtectedHeader({alg:'ES256'}).setSubject('alice').setAudience(aud).setIssuedAt().setExpirationTime('5m').setIssuer(issuer).sign(privateKey);
+ return fetch('http://127.0.0.1:'+server.address().port+'/mcp',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:tool,arguments:{}}})});};
+ assert.equal((await req('wrong','players')).status,401);
+ const r=await req(origin+'/mcp','standings');assert.equal(r.status,200);
+ const result=await r.text();assert.match(result,/Spieler 1/);assert.doesNotMatch(result,/Alice|Bob|public_path/);
+ const denied=await req(origin+'/mcp','prepare_history');assert.match(await denied.text(),/error|not found|isError/i);
+ }finally{server.close();}
+});
+test('Team bot completes the day wizard, advances rounds and saves without a second approval',async()=>{
+ const {game}=await fixture();await matchAction(1,game.id,'cancel',{reason:'Test'},key());
+ let msg,seq=0;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return {message_id:++seq};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
+ const from={id:3},chat={id:3,type:'private'};
+ const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>x.text===label);assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
+ await ctl.home(3,3);
+ for(const label of ['▶ Jetzt spielen','Erweitert','Alice','Auswahl übernehmen','Bob','Auswahl übernehmen','Überspringen','Überspringen','Jetzt starten','Werte: Alice','Fehlwürfe +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
+ assert.match(msg.text,/Sieger: Alice/);
+ const m=(await db.query("SELECT * FROM match_ops WHERE status='finished'")).rows[0];assert.equal(m.current_round,2);
+});

@@ -5,3 +5,18 @@
 .auth .theme-toggle{position:fixed;top:16px;right:16px}
 
 .section-head>.download-menu{margin:0;flex-shrink:0}
+
+/* Comparable numbers, keyboard navigation and a compact mobile form strip. */
+table,.numbers,.streak,.form-panel{font-variant-numeric:tabular-nums}
+.form-panel,.duels{margin-block:18px}
+.streak,.duels{display:flex;gap:6px;flex-wrap:wrap}
+.streak span{display:grid;place-items:center;min-width:1.55em;height:1.8em;font-size:.9rem;font-weight:700;border-radius:.42em}
+.streak .won{background:#d7f4df;color:#11532d}
+.streak .lost{background:#fbe2d9;color:#802f1c}
+.duels{gap:16px;align-items:flex-start}
+.comparisons{flex:1 1 310px;min-width:0}
+.comparisons table{table-layout:fixed;width:100%}
+.comparisons :is(th,td){overflow-wrap:anywhere;padding:10px 4px}
+:focus-visible{outline:3px solid var(--link);outline-offset:3px}
+@media(max-width:480px){.brand-text,h1,h2,.filters label,.filters select{min-width:0;max-width:100%;overflow-wrap:anywhere}.rank td,.rank th{padding-inline:4px;overflow-wrap:anywhere}.nav{flex-wrap:wrap}}
+@media(prefers-reduced-motion:no-preference){.winner{animation:celebrate .55s ease-out}@keyframes celebrate{from{transform:translateY(.6rem);opacity:.2}to{transform:none;opacity:1}}}

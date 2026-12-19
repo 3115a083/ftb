@@ -134,3 +134,17 @@ DO $$ BEGIN
  ALTER TABLE metric_events ADD CONSTRAINT ftb_event_kind CHECK(metric IN ('received','distributed','hits','empty_round','round','misses'));
  END IF;
 END $$;
+
+CREATE TABLE IF NOT EXISTS import_drafts(
+ id serial PRIMARY KEY, actor_id bigint NOT NULL REFERENCES staff(telegram_id) ON DELETE CASCADE,
+ payload jsonb NOT NULL, fingerprint text NOT NULL, state text NOT NULL DEFAULT 'pending',
+ expires_at timestamptz NOT NULL DEFAULT now()+interval '24 hours',
+ UNIQUE(actor_id,fingerprint)
+);
+CREATE TABLE IF NOT EXISTS annual_balances(
+ year int NOT NULL, person_id int NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+ wins int NOT NULL, losses int NOT NULL, batch int NOT NULL REFERENCES import_drafts(id) ON DELETE CASCADE,
+ PRIMARY KEY(year,person_id)
+);
+CREATE INDEX IF NOT EXISTS metrics_subject ON metric_events(subject_id) WHERE undone_by IS NULL;
+ALTER TABLE site_accounts ADD COLUMN IF NOT EXISTS team_member boolean NOT NULL DEFAULT false;

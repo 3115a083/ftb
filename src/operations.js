@@ -128,6 +128,7 @@ export async function createTurbo(actorId,{sessionId,sideA,sideB,coordinatorId,p
  const tz=(await one(c,'SELECT timezone FROM event_control WHERE id=1')).timezone;
  const day=playedOn||new Intl.DateTimeFormat('sv-SE',{timeZone:tz}).format(new Date());
  requireThat(/^\d{4}-\d{2}-\d{2}$/.test(day)&&!isNaN(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day,'Ungültiger Spieltag.');
+ requireThat(!(await c.query('SELECT 1 FROM annual_balances WHERE year=$1 AND person_id=ANY($2::int[])',[day.slice(0,4),personIds])).rowCount,'Jahresbilanz überschneidet sich.');
  const m=await one(c,'INSERT INTO match_ops(session_id,coordinator_id,played_on) VALUES($1,$2,$3) RETURNING id',[sessionId,coordinatorId||null,day]);
  for(const [side,roster] of [['A',sideA],['B',sideB]])for(const p of roster)await c.query('INSERT INTO match_roster(match_id,side,person_id,guest_name) VALUES($1,$2,$3,$4)',[m.id,side,p.personId||null,p.personId?null:cleanName(p.guestName)]);
  return {id:m.id,audit:{sessionId,matchId:m.id}};

@@ -138,6 +138,27 @@ jobs:
           TELEGRAM_BOT_TOKEN: ci-unused
           TURBO_URL: https://turbo.example.org
           TOURNAMENT_URL: https://turnier.example.org
+      - name: Deploy smoke with isolated roles and no Telegram traffic
+        env:
+          FTB_IMAGE: ghcr.io/3115a083/ftb:sha-${{ github.sha }}
+          TURBO_PRIVATE: '0'
+          TELEGRAM_ADMIN_IDS: '1'
+          TELEGRAM_BOT_TOKEN: ci-unused
+          ALLOW_HTTP_TEST: '1'
+        run: |
+          sh tools/configure.sh .env.ci
+          stack() { docker compose --env-file .env.ci -p ftb-ci-deploy -f compose.deploy.yaml -f docker/ci-multi.yaml "$@"; }
+          trap 'stack down --volumes' EXIT
+          stack up -d --wait --wait-timeout 160 turnier turbo
+          curl --fail http://127.0.0.1:3080/ | grep -q Teamturnier
+          curl --fail http://127.0.0.1:3081/ | grep -q Turbo
+          stack exec -T db pg_dump -U postgres -Fc ftb_turbo > "$RUNNER_TEMP/turbo.dump"
+          stack exec -T db createdb -U postgres ftb_restore_test
+          stack exec -T db pg_restore -U postgres -d ftb_restore_test --exit-on-error < "$RUNNER_TEMP/turbo.dump"
+          stack exec -T db psql -U postgres -d ftb_restore_test -Atc "select mode from event_control" | grep -q turbo
+          stack restart turbo
+          stack up -d --wait --wait-timeout 120 turbo
+          curl --fail http://127.0.0.1:3081/readyz
       - name: Push immutable commit and rolling test tags
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -149,3 +170,8 @@ jobs:
             docker tag "$image:sha-$GITHUB_SHA" "$image:test"
             docker push "$image:test"
           fi
+      - name: Confirm that the exact commit image is anonymously pullable
+        run: |
+          docker logout ghcr.io
+          docker pull ghcr.io/3115a083/ftb:sha-$GITHUB_SHA
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/3115a083/ftb:sha-$GITHUB_SHA)" = "$GITHUB_SHA"

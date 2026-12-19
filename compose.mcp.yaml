@@ -1,0 +1,27 @@
+# Optional, Turbo only. Requires an external OAuth issuer and a separate HTTPS origin.
+services:
+  mcp:
+    image: ${FTB_IMAGE:-ghcr.io/3115a083/ftb:test}
+    command: [node, src/mcp.js]
+    restart: unless-stopped
+    networks: [frontend, backend]
+    ports: ["${BIND_IP:-127.0.0.1}:${MCP_PORT:-3090}:3000"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      turbo:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://ftb_turbo:${TURBO_DB_PASSWORD:?}@db:5432/ftb_turbo
+      MCP_ORIGIN: ${MCP_ORIGIN:?Set MCP_ORIGIN}
+      MCP_ISSUER: ${MCP_ISSUER:?Set MCP_ISSUER}
+      MCP_JWKS_URL: ${MCP_JWKS_URL:?Set MCP_JWKS_URL}
+      MCP_SUBJECT: ${MCP_SUBJECT:?Set MCP_SUBJECT}
+      MCP_ADMIN_ID: ${MCP_ADMIN_ID:?Set MCP_ADMIN_ID}
+      MCP_IMPORTS: ${MCP_IMPORTS:-0}
+      MCP_PSEUDONYMS: ${MCP_PSEUDONYMS:-1}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 60s
+      timeout: 5s

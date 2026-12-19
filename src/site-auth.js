@@ -29,7 +29,7 @@ export async function reserveLogin(ip){
 export async function authenticate(req){
  const config=await siteConfig();if(!config.site_methods.length)return {config,session:null};
  const raw=readCookie(req,'session');if(!/^[\w-]{32}$/.test(raw||''))return {config,session:null};
- const s=(await db.query(`SELECT s.* FROM site_sessions s LEFT JOIN site_accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now() AND s.epoch=$2 AND (s.account_id IS NULL OR (a.active AND a.version=s.account_version))`,[digest(raw),config.site_epoch])).rows[0];return {config,session:s||null};
+ const s=(await db.query(`SELECT s.* FROM site_sessions s LEFT JOIN site_accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now() AND s.epoch=$2 AND (s.account_id IS NULL OR (a.active AND a.version=s.account_version AND (NOT a.team_member OR (EXISTS(SELECT 1 FROM staff st WHERE st.telegram_id=a.telegram_id AND st.role<>'revoked') AND EXISTS(SELECT 1 FROM event_control WHERE mode='turbo')))))`,[digest(raw),config.site_epoch])).rows[0];return {config,session:s||null};
 }
 async function clearLoginFailures(ip){await db.query('UPDATE login_limits SET count=0 WHERE key=$1',['site:'+digest(ip)]);}
 async function issueSession(res,config,account,remember){
@@ -43,7 +43,9 @@ async function issueSession(res,config,account,remember){
 export async function confirmWebLogin(token,user,approve=false){
  requireThat(/^[\w-]{32}$/.test(token),'Anmeldung ungültig.');
  const config=await siteConfig();requireThat(config.site_methods.includes('telegram'),'Telegram-Anmeldung ist deaktiviert.');
- const account=(await db.query('SELECT * FROM site_accounts WHERE telegram_id=$1 AND active',[String(user)])).rows[0];requireThat(account,'Für diese Telegram-ID ist kein Website-Zugang freigegeben.');
+ const member=config.mode==='turbo'&&(await db.query("SELECT 1 FROM staff WHERE telegram_id=$1 AND role<>'revoked'",[String(user)])).rowCount;
+ if(member)await db.query("INSERT INTO site_accounts(telegram_id,team_member) VALUES($1,true) ON CONFLICT(telegram_id) DO NOTHING",[String(user)]);
+ const account=(await db.query('SELECT * FROM site_accounts WHERE telegram_id=$1 AND active',[String(user)])).rows[0];requireThat(account&&(!account.team_member||member),'Für diese Telegram-ID ist kein Website-Zugang freigegeben.');
  const challenge=(await db.query('SELECT * FROM site_challenges WHERE token_hash=$1 AND expires_at>now() AND epoch=$2',[digest(token),config.site_epoch])).rows[0];requireThat(challenge&&!challenge.approved,'Anmeldung abgelaufen oder bereits bestätigt.');
  if(approve){const r=await db.query('UPDATE site_challenges SET approved=true,account_id=$1,account_version=$2,telegram_id=$3 WHERE token_hash=$4 AND NOT approved AND expires_at>now()',[account.id,account.version,String(user),digest(token)]);requireThat(r.rowCount,'Anmeldung bereits bearbeitet.');}
  return {code:token.slice(-6).toUpperCase(),site:process.env.SITE_URL||'FTB'};
@@ -90,5 +92,10 @@ export function installSiteAuth(app,getBotName){
   await issueSession(res,config,{id:row.account_id,version:row.account_version},row.remember);await clearLoginFailures(req.ip);res.json({ready:true,next:returnPath(row.next_path)});
  });
  app.post('/logout',async(req,res)=>{if(!csrfValid(req))return res.sendStatus(403);await db.query('DELETE FROM site_sessions WHERE token_hash=$1',[digest(readCookie(req,'session'))]);setCookie(res,'session','',{maxAge:0});res.redirect(303,'/login');});
- app.use(async(req,res,next)=>{const auth=await authenticate(req);req.site=auth.config;req.siteSession=auth.session;if(auth.config.site_methods.length&&!auth.session){if(req.path.startsWith('/api/'))return res.sendStatus(401);return res.redirect('/login?next='+encodeURIComponent(returnPath(req.originalUrl)));}next();});
+ app.use(async(req,res,next)=>{const auth=await authenticate(req);req.site=auth.config;req.siteSession=auth.session;if(auth.config.site_methods.length&&!auth.session){if(auth.config.mode==='turbo'&&req.method==='GET'){
+  const paths=auth.config.public_sections;
+  const section=req.path==='/statistik'?'ranking':/^\/statistik\/(gesamt|\d+)\.(csv|pdf)$/.test(req.path)?'exports':/^\/personen(?:\/|$)/.test(req.path)?'people':/^\/regelwerk(?:\.pdf)?$/.test(req.path)?'rules':['/','/api/live','/spielplan'].includes(req.path)||/^\/spiele\/\d+$/.test(req.path)?'matches':null;
+  if(section&&paths.includes(section)){req.publicOnly=true;return next();}
+  if(req.path==='/'&&paths.includes('ranking'))return res.redirect('/statistik');
+ }if(req.path.startsWith('/api/'))return res.sendStatus(401);return res.redirect('/login?next='+encodeURIComponent(returnPath(req.originalUrl)));}next();});
 }

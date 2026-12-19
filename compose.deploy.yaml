@@ -47,6 +47,7 @@ services:
       INSTANCE_ID: turbo
       INSTANCE_SECRET: ${TURBO_SECRET:?Set TURBO_SECRET}
       INSTANCE_MODE: turbo
+      TURBO_PRIVATE: ${TURBO_PRIVATE:-1}
       TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS}
       SITE_URL: ${TURBO_URL:-https://turbo.example.org}
       ALLOW_HTTP_TEST: ${ALLOW_HTTP_TEST:-0}
@@ -74,7 +75,7 @@ services:
       - ftb-deploy-db:/var/lib/postgresql/data
     configs:
       - source: ftb-init
-        target: /docker-entrypoint-initdb.d/10-ftb.sh
+        target: /docker-entrypoint-initdb.d/10-ftb.sql
         mode: 0444
     networks: [backend]
     healthcheck:
@@ -97,10 +98,9 @@ volumes:
 configs:
   ftb-init:
     content: |
-      #!/bin/sh
-      set -e
-      psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname postgres \
-        -v tournament_password="$$TOURNAMENT_SECRET" -v turbo_password="$$TURBO_SECRET" -v gateway_password="$$GATEWAY_DB_PASSWORD" <<'SQL'
+      \getenv tournament_password TOURNAMENT_SECRET
+      \getenv turbo_password TURBO_SECRET
+      \getenv gateway_password GATEWAY_DB_PASSWORD
       CREATE USER ftb_tournament WITH PASSWORD :'tournament_password';
       CREATE USER ftb_turbo WITH PASSWORD :'turbo_password';
       CREATE USER ftb_gateway WITH PASSWORD :'gateway_password';
@@ -113,4 +113,3 @@ configs:
       GRANT CONNECT ON DATABASE ftb_tournament TO ftb_tournament;
       GRANT CONNECT ON DATABASE ftb_turbo TO ftb_turbo;
       GRANT CONNECT ON DATABASE ftb_gateway TO ftb_gateway;
-      SQL

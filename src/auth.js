@@ -72,6 +72,7 @@ export async function changeRole(actor,target,role,requestId) {
   requireThat(a.role==='admin'||(a.role==='lead'&&old.role==='helper'&&role==='revoked'),'Nur Administratoren vergeben Leitungsrechte.');
   if(old.role==='admin'&&role!=='admin')requireThat(Number((await c.query("SELECT count(*) n FROM staff WHERE role='admin'")).rows[0].n)>1,'Der letzte Administrator muss erhalten bleiben.');
   await c.query('UPDATE staff SET role=$1 WHERE telegram_id=$2',[role,String(target)]);
+  if(role==='revoked')await c.query('UPDATE site_accounts SET version=version+1 WHERE telegram_id=$1 AND team_member',[String(target)]);
   return {audit:{target:String(target),before:old.role,after:role}};
  });
 }

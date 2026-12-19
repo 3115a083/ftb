@@ -22,6 +22,13 @@ export async function turboStats(sessionId,c=db,filter={}){
   for(const key of session.metrics){const value=values.get(`${e.id}:${key}`);if(value!==undefined){row.metrics[key]=(row.metrics[key]||0)+value;row.measured[key]=(row.measured[key]||0)+1;}}
   if(e.person_id)persons.set(e.person_id,row);
  }
+ if(annual&&!period.day){
+  const legacy=await c.query("SELECT p.id,p.name,p.public_path,b.wins,b.losses FROM annual_balances b JOIN people p ON p.id=b.person_id WHERE $1='all' OR b.year::text=$1",[period.year]);
+  for(const x of legacy.rows){
+   const row=persons.get(x.id)||{id:x.id,name:x.name,public_path:x.public_path,played:0,wins:0,losses:0,metrics:{},measured:{}};
+   row.played+=x.wins+x.losses;row.wins+=x.wins;row.losses+=x.losses;row.historical=true;persons.set(x.id,row);
+  }
+ }
  for(const row of [...persons.values(),guest])for(const key of session.metrics){if(!row.measured[key])row.metrics[key]=null;else if(key==='empty_round')row.metrics[key]/=row.measured[key];}
  return {session:{...session,name:session.name+' · '+period.label},period,rows:rankPeople([...persons.values()],session.min_games,session.tiebreakers),guests:guest};
 }

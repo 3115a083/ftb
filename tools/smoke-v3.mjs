@@ -7,7 +7,12 @@ import { setup, createTurbo, getMatch, matchAction, metricAction } from '../src/
 import { app } from '../src/index.js';
 const require=createRequire(import.meta.url);
 const { chromium }=require(process.env.PLAYWRIGHT_MODULE||'playwright');
-const {db,stop}=await database();await db.query("UPDATE event_control SET mode='turbo',turbo_min_games=1 WHERE id=1");process.env.ALLOW_HTTP_TEST='1';
+// The browser fixture must be independent of other integration tests.
+const {db,stop}=await database();
+await db.query('TRUNCATE staff,people,teams,fields,event_control,turbo_sessions,match_ops,operation_requests,site_accounts,site_sessions RESTART IDENTITY CASCADE');
+await db.query("INSERT INTO event_control(id) VALUES(1)");
+await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES(1,'Browser-Test','admin')");
+await db.query("UPDATE event_control SET mode='turbo',turbo_min_games=1 WHERE id=1");process.env.ALLOW_HTTP_TEST='1';
 const person=await setup(1,'person_add',{name:'Alex <Beispiel>'},'smoke-person-a'),other=await setup(1,'person_add',{name:'Robin & Co'},'smoke-person-b');
 const session=await setup(1,'session_add',{name:'Turbo-Vereinsabend',minGames:1},'smoke-session');
 const field=await setup(1,'field_add',{name:'QA Nord'},'smoke-field');

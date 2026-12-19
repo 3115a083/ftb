@@ -2,7 +2,7 @@ import { db } from './db.js';
 import { transact } from './transactions.js';
 import { hashPassword } from './auth.js';
 import { BUSY, cleanName, requireThat, metricList } from './rules.js';
-export async function siteConfig(c=db){return (await c.query('SELECT mode,timezone,turbo_min_games,turbo_tiebreakers,site_methods,site_epoch,site_version FROM event_control WHERE id=1')).rows[0];}
+export async function siteConfig(c=db){return (await c.query('SELECT mode,public_sections,timezone,turbo_min_games,turbo_tiebreakers,site_methods,site_epoch,site_version FROM event_control WHERE id=1')).rows[0];}
 export async function configureSite(id,data,key){
  const a=(await db.query('SELECT role FROM staff WHERE telegram_id=$1',[String(id)])).rows[0];requireThat(a?.role==='admin','Nur Administratoren.');
  const hash=data.password?await hashPassword(data.password):null;
@@ -17,6 +17,11 @@ export async function configureSite(id,data,key){
   const current=(await c.query('SELECT site_password_hash FROM event_control WHERE id=1')).rows[0];
   requireThat(!methods.includes('password')||hash||current.site_password_hash,'Zuerst ein Seitenpasswort setzen.');
   if(data.timezone){try{new Intl.DateTimeFormat('de-DE',{timeZone:data.timezone}).format();}catch{throw Error('Ungültige Zeitzone.');}}
+  if(data.sections!==undefined){
+    const sections=data.sections||[];
+    requireThat(mode==='turbo'&&methods.length>0&&Array.isArray(sections)&&sections.every(x=>['ranking','matches','people','exports','rules'].includes(x)),'Zuerst Turbo und mindestens eine Anmeldeart aktivieren.');
+    await c.query('UPDATE event_control SET public_sections=$1 WHERE id=1',[JSON.stringify(sections)]);
+  }else if(mode!==before.mode||!methods.length)await c.query("UPDATE event_control SET public_sections='[]' WHERE id=1");
   const methodsChanged=JSON.stringify([...methods].sort())!==JSON.stringify([...before.site_methods].sort());
   const revoke=Boolean(hash||methodsChanged||data.revokeSessions);
   await c.query('UPDATE event_control SET mode=$1,mode_initialized=true,timezone=$2,site_methods=$3,site_password_hash=coalesce($4,site_password_hash),site_epoch=site_epoch+$5,site_version=site_version+1 WHERE id=1',[mode,data.timezone||before.timezone,JSON.stringify(methods),hash,revoke?1:0]);
