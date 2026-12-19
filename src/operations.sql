@@ -113,3 +113,24 @@ CREATE TABLE IF NOT EXISTS group_invites(token_hash text PRIMARY KEY,created_by 
 CREATE TABLE IF NOT EXISTS telegram_groups(chat_id bigint PRIMARY KEY,title text NOT NULL,updates boolean NOT NULL DEFAULT false,enabled_by bigint NOT NULL);
 
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS telegram_known boolean NOT NULL DEFAULT false;
+
+-- A calendar date has a single capture profile. Historical sessions remain unchanged.
+CREATE TABLE IF NOT EXISTS turbo_days(
+ played_on date PRIMARY KEY,
+ session_id int UNIQUE NOT NULL REFERENCES turbo_sessions(id) ON DELETE CASCADE,
+ profile text NOT NULL CHECK(profile IN ('simple','standard','advanced'))
+);
+ALTER TABLE match_ops ADD COLUMN IF NOT EXISTS recorded_later boolean NOT NULL DEFAULT false;
+ALTER TABLE event_control ADD COLUMN IF NOT EXISTS public_sections jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE event_control ADD COLUMN IF NOT EXISTS wildcard_result jsonb;
+CREATE TABLE IF NOT EXISTS team_invites(
+ token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL,
+ created_by bigint REFERENCES staff(telegram_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS turbo_history ON match_ops(played_on,session_id) WHERE status='finished';
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='ftb_event_kind' AND conrelid='metric_events'::regclass) THEN
+ ALTER TABLE metric_events DROP CONSTRAINT IF EXISTS metric_events_metric_check;
+ ALTER TABLE metric_events ADD CONSTRAINT ftb_event_kind CHECK(metric IN ('received','distributed','hits','empty_round','round','misses'));
+ END IF;
+END $$;

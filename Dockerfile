@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
 FROM node:22-alpine
+LABEL org.opencontainers.image.source="https://github.com/3115a083/ftb"
 ENV NODE_ENV=production
 WORKDIR /app
 RUN apk add --no-cache font-dejavu && addgroup -S app && adduser -S app -G app

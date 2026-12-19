@@ -191,8 +191,21 @@ export async function qualificationPlan(client = db) {
     qualified.push(...g.teams.slice(0, per).map((t) => ({ ...t, source: `${g.group}${t.place}` })));
     pool.push(...g.teams.slice(per).map((t) => ({ ...t, source: `${g.group}${t.place}` })));
   }
-  pool.sort((a, b) => a.place - b.place || b.wins - a.wins || a.losses - b.losses || a.name.localeCompare(b.name, 'de'));
-  qualified.push(...pool.slice(0, size - qualified.length));
+  // Compare win ratios exactly across groups of different sizes.
+  const compare=(a,b)=>a.place-b.place || b.wins*Math.max(1,a.played)-a.wins*Math.max(1,b.played);
+  pool.sort(compare);
+  const slots=size-qualified.length;
+  if(slots>0&&pool.length>slots&&compare(pool[slots-1],pool[slots])===0){
+    const candidates=pool.filter(x=>compare(x,pool[slots])===0);
+    const fixed=pool.filter(x=>compare(x,pool[slots])<0);
+    const count=slots-fixed.length;
+    const signature=JSON.stringify([size, tables.map(g=>[g.group,g.teams.map(t=>[t.id,t.wins,t.played,t.place])])]);
+    const decision=(await client.query('SELECT wildcard_result FROM event_control WHERE id=1')).rows[0].wildcard_result;
+    if(decision?.signature!==signature){
+      return {size,tables,qualified:[],unresolved:[{wildcard:true}],wildcard:{signature,count,candidates}};
+    }
+    qualified.push(...fixed,...decision.ids.map(id=>candidates.find(t=>t.id===id)));
+  }else qualified.push(...pool.slice(0,slots));
   return { size, tables, qualified, unresolved };
 }
 

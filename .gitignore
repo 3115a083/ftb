@@ -5,3 +5,7 @@ npm-debug.log*
 
 tmp/
 test-artifacts/
+.env.*
+!.env.*.example
+backups/
+secrets/

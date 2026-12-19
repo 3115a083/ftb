@@ -1,3 +1,4 @@
+import {imageBytes} from './media.js';
 // One polling connection for all isolated instances. Instance credentials never reach browsers.
 import { pathToFileURL } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -5,7 +6,7 @@ import express from 'express';
 import pg from 'pg';
 import TelegramBot from 'node-telegram-bot-api';
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const METHODS=new Set(['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','getFileLink','getMe']);
+const METHODS=new Set(['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe']);
 export function parseInstances(raw){
  let values;try{values=JSON.parse(raw||'[]');}catch{throw Error('GATEWAY_INSTANCES enthält ungültiges JSON.');}if(!Array.isArray(values)||!values.length||values.length>30)throw Error('1 bis 30 Instanzen konfigurieren.');
  const ids=new Set(),secrets=new Set();for(const x of values){if(!/^[a-z0-9-]{1,12}$/.test(x.id)||ids.has(x.id)||typeof x.name!=='string'||x.name.length>80||!x.name||typeof x.secret!=='string'||x.secret.length<32||secrets.has(x.secret))throw Error('Ungültige oder doppelte Instanzkennung/Zugangsdaten.');const u=new URL(x.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('Ungültige Instanzadresse.');x.url=u.origin;ids.add(x.id);secrets.add(x.secret);}
@@ -23,10 +24,12 @@ export async function createGateway({bot,pool,instances,request=fetch}){
   await pool.query('DELETE FROM gateway_callbacks WHERE expires_at<now()');return clone;
  }
  app.get('/healthz',(req,res)=>res.send('ok'));
+ app.get('/readyz',async(req,res)=>{try{await pool.query('SELECT 1');res.send('ok');}catch{res.sendStatus(503);}});
  app.post('/rpc/:id',async(req,res)=>{
   const instance=instances.find(x=>x.id===req.params.id);if(!instance||!same(req.headers.authorization,'Bearer '+instance.secret))return res.sendStatus(403);
   const {method,args}=req.body||{};if(!METHODS.has(method)||!Array.isArray(args)||args.length>5)return res.sendStatus(400);
   try{
+   if(method==='downloadImage')return res.json({result:(await imageBytes(bot,args[0])).toString('base64')});
    if(method==='sendMessage'){args[1]=`[${instance.name}]\n${String(args[1]).slice(0,3950)}`;args[2]=await keyboard(args[2],instance,args[0]);}
    if(method==='editMessageText'){args[0]=`[${instance.name}]\n${String(args[0]).slice(0,3950)}`;args[1]=await keyboard(args[1],instance,args[1]?.chat_id);}
    if(method==='sendDocument'){if(!args[1]?.ftbBuffer||typeof args[1].ftbBuffer!=='string')return res.sendStatus(400);args[1]=Buffer.from(args[1].ftbBuffer,'base64');if(args[1].length>8*1024*1024)return res.sendStatus(413);}
@@ -58,11 +61,13 @@ export async function createGateway({bot,pool,instances,request=fetch}){
     if(!saved){await bot.answerCallbackQuery(payload.id,{text:'Button abgelaufen. Bitte /instanzen öffnen.'}).catch(()=>{});return;}
     instance=instances.find(x=>x.id===saved.instance_id);payload={...payload,data:saved.data};
    }else{
-    const login=/^\/start(?:@\w+)? web_([a-z0-9-]{1,12})_[\w-]{32}$/.exec(payload.text||'');
+    const login=/^\/start(?:@\w+)? (?:team|web)_([a-z0-9-]{1,12})_[\w-]{32}$/.exec(payload.text||'');
     const selected=login?login[1]:(await pool.query('SELECT instance_id FROM gateway_selection WHERE actor_id=$1',[String(user.id)])).rows[0]?.instance_id;
     instance=instances.find(x=>x.id===selected);
    }
-   if(!instance)return select(chat);return await forward(instance,type,payload);
+   if(!instance)return select(chat);
+   if(type==='message'&&/^\/start(?:@\w+)? team_/.test(payload.text||''))await pool.query('INSERT INTO gateway_selection(actor_id,instance_id) VALUES($1,$2) ON CONFLICT(actor_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[String(user.id),instance.id]);
+   return await forward(instance,type,payload);
   }catch{await bot.sendMessage(chat,'Instanz derzeit nicht erreichbar. Bitte später erneut versuchen.').catch(()=>{});}
  }
  app.use((err,req,res,next)=>{if(!res.headersSent)res.status(400).json({error:'Ungültige Anfrage.'});});
@@ -77,5 +82,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  bot.on('message',m=>enqueue('onMessage',m));bot.on('callback_query',q=>enqueue('onCallback',q));bot.on('polling_error',()=>console.error('Telegram-Verbindung fehlgeschlagen.'));
  await bot.setMyCommands([{command:'start',description:'Aktuelle Instanz öffnen'},{command:'instanzen',description:'Instanz auswählen'},{command:'spiele',description:'Meine Spiele'},{command:'verwaltung',description:'Verwaltung'},{command:'abbrechen',description:'Dialog abbrechen'}]);
  await bot.startPolling();
- const server=gateway.app.listen(Number(process.env.PORT||3000),'0.0.0.0');process.on('SIGTERM',async()=>{await bot.stopPolling();server.close();await pool.end();});
+ const server=gateway.app.listen(Number(process.env.PORT||3000),'0.0.0.0');process.on('SIGTERM',async()=>{await bot.stopPolling({cancel:true});server.close();await pool.end();});
 }

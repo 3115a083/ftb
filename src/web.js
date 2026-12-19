@@ -53,7 +53,7 @@ function cards(matches,empty='Noch keine Spiele.'){return matches.length?matches
 async function liveSections(mode){
  const matches=await publicMatches(mode,{activeOnly:true,limit:100}),fields=(await db.query('SELECT id,name,closed FROM fields ORDER BY id')).rows;
  const active=matches.filter(m=>BUSY.includes(m.status));
- const fieldsHtml=fields.map(f=>{const m=active.find(m=>m.field_id===f.id);return `<section class="field"><div class="section-head"><h3>${esc(f.name)}</h3><span class="status ${f.closed?'paused':m?'':'free'}">${f.closed?'Geschlossen':m?'Belegt':'Frei'}</span></div>${m?matchCard(m):`<div class="card empty">${f.closed?'Aktuell nicht verfügbar':'Wartet auf die nächste bestätigte Begegnung.'}</div>`}</section>`;}).join('')||'<p class="empty">Die Turnierleitung richtet die Spielfelder noch ein.</p>';
+ const fieldsHtml=active.filter(m=>!m.field_id).map(m=>matchCard(m)).join('')+fields.map(f=>{const m=active.find(m=>m.field_id===f.id);return `<section class="field"><div class="section-head"><h3>${esc(f.name)}</h3><span class="status ${f.closed?'paused':m?'':'free'}">${f.closed?'Geschlossen':m?'Belegt':'Frei'}</span></div>${m?matchCard(m):`<div class="card empty">${f.closed?'Aktuell nicht verfügbar':'Wartet auf die nächste bestätigte Begegnung.'}</div>`}</section>`;}).join('')||'<p class="empty">Die Turnierleitung richtet die Spielfelder noch ein.</p>';
  const recent=await publicMatches(mode,{status:'finished',limit:6});
  return {fieldsHtml,nextHtml:cards(matches.filter(m=>m.status==='assigned'),'Noch keine weiteren Spiele bestätigt.'),recentHtml:cards(recent,'Noch keine Ergebnisse freigegeben.'),favoritesHtml:cards(active),updated:new Date().toISOString()};
 }

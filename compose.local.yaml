@@ -1,0 +1,9 @@
+# Use with compose.deploy.yaml to build exactly your checkout without GHCR.
+x-local: &local
+  image: ftb:checkout
+  pull_policy: never
+  build: .
+services:
+  turnier: *local
+  turbo: *local
+  gateway: *local

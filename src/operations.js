@@ -21,7 +21,7 @@ export async function syncGames(c=db) {
 }
 export async function actor(id,c=db){return one(c,"SELECT * FROM staff WHERE telegram_id=$1 AND role<>'revoked'",[String(id)]);}
 export async function getMatch(id,c=db){
- const m=await one(c,`SELECT m.*,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,
+ const m=await one(c,`SELECT m.*,(SELECT profile FROM turbo_days WHERE session_id=m.session_id) AS profile,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,
  h.display_name helper_name FROM match_ops m LEFT JOIN fields f ON f.id=m.field_id LEFT JOIN turbo_sessions s ON s.id=m.session_id
  LEFT JOIN games g ON g.id=m.game_id LEFT JOIN staff h ON h.telegram_id=m.helper_id WHERE m.id=$1`,[id]);
  requireThat(m,'Spiel nicht gefunden.');
@@ -30,7 +30,7 @@ export async function getMatch(id,c=db){
 }
 export async function listMatches(){
  await syncGames();
- const matches=(await db.query(`SELECT m.*,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,h.display_name helper_name
+ const matches=(await db.query(`SELECT m.*,(SELECT profile FROM turbo_days WHERE session_id=m.session_id) AS profile,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,h.display_name helper_name
   FROM match_ops m LEFT JOIN fields f ON f.id=m.field_id LEFT JOIN turbo_sessions s ON s.id=m.session_id
   LEFT JOIN games g ON g.id=m.game_id LEFT JOIN staff h ON h.telegram_id=m.helper_id
   ORDER BY CASE m.status WHEN 'pending' THEN 0 WHEN 'correction' THEN 1 WHEN 'live' THEN 2 WHEN 'paused' THEN 3 WHEN 'assigned' THEN 4 WHEN 'planned' THEN 5 ELSE 6 END,m.id DESC`)).rows;
@@ -39,7 +39,7 @@ export async function listMatches(){
  return matches.map(m=>({...m,roster:byMatch.get(m.id)||[]}));
 }
 
-function controller(a,m){return LEADS.includes(a.role)||String(m.helper_id)===String(a.telegram_id);}
+function controller(a,m){return !!m.profile||LEADS.includes(a.role)||String(m.helper_id)===String(a.telegram_id);}
 function canReport(a,m){return controller(a,m)||(m.session_id&&m.roster.some(x=>x.person_id&&x.person_id===a.person_id));}
 async function checkHelper(c,helper,m){
  const h=await actor(helper,c);requireThat(h,'Helfer ist nicht freigegeben.');
@@ -50,7 +50,7 @@ async function checkField(c,field,m){
  const f=await one(c,'SELECT * FROM fields WHERE id=$1',[field]);requireThat(f&&!f.closed,'Spielfeld ist geschlossen oder fehlt.');
  requireThat(!(await c.query('SELECT id FROM match_ops WHERE field_id=$1 AND id<>$2 AND status=ANY($3::text[])',[field,m.id,BUSY])).rowCount,'Spielfeld ist noch belegt.');
 }
-async function checkTeams(c,m){
+export async function checkTeams(c,m){
  if(m.game_id){const g=await one(c,'SELECT * FROM games WHERE id=$1',[m.game_id]);
  requireThat(!(await c.query('SELECT id FROM teams WHERE id=ANY($1::int[]) AND disqualified',[[g.home_team_id,g.away_team_id]])).rowCount,'Disqualifiziertes Team.');
  requireThat(!(await c.query(`SELECT o.id FROM match_ops o JOIN games g ON g.id=o.game_id WHERE o.id<>$1 AND o.status=ANY($2::text[]) AND (g.home_team_id=ANY($3::int[]) OR g.away_team_id=ANY($3::int[]))`,[m.id,BUSY,[g.home_team_id,g.away_team_id]])).rowCount,'Ein Team ist bereits in einer anderen Begegnung gebunden.');}
@@ -72,6 +72,7 @@ export async function setup(actorId,action,data,key){return transact(actorId,act
   await c.query('DELETE FROM match_roster WHERE match_id=$1 AND guest_name IS NOT NULL',[m.id]);for(const [side,names] of [['A',aNames],['B',bNames]])for(const name of names)await c.query('INSERT INTO match_roster(match_id,side,guest_name) VALUES($1,$2,$3)',[m.id,side,name]);await c.query('UPDATE match_ops SET version=version+1 WHERE id=$1',[m.id]);return {audit:{match:m.id,guestA:aNames,guestB:bNames}};
  }
  if(action==='session_add'){const row=await one(c,'INSERT INTO turbo_sessions(name,min_games) VALUES($1,$2) RETURNING id',[cleanName(data.name),data.minGames||3]);return row;}
+ if(['session_config','session_finish'].includes(action))requireThat(!(await one(c,'SELECT 1 FROM turbo_days WHERE session_id=$1',[data.id])),'Spieltag ist festgelegt.');
  if(action==='session_config'){
   const s=await one(c,'SELECT * FROM turbo_sessions WHERE id=$1',[data.id]);requireThat(s&&!s.finished,'Turbo-Sitzung fehlt oder ist beendet.');
   requireThat(!(await c.query("SELECT id FROM match_ops WHERE session_id=$1 AND status<>'planned'",[s.id])).rowCount,'Wertung kann nach Spielbeginn nicht geändert werden.');
@@ -109,11 +110,17 @@ export async function setup(actorId,action,data,key){return transact(actorId,act
   requireThat(!(await c.query("SELECT id FROM games WHERE phase='knockout' AND NOT is_demo AND status<>'cancelled'")).rowCount,'K.-o.-Phase existiert bereits. Keine Neuerzeugung über diesen Weg.');
   requireThat(!(await c.query("SELECT id FROM games WHERE phase='group' AND NOT is_demo AND status NOT IN ('finished','cancelled')")).rowCount,'Zuerst alle Gruppenergebnisse freigeben.');
   await createKnockout(data.mode||'single',c);await syncGames(c);return {};}
+ if(action==='wildcard'){
+  const w=(await qualificationPlan(c)).wildcard;
+  requireThat(w&&data.signature===w.signature,'Tabelle inzwischen geändert.');
+  requireThat(data.ids.length===w.count&&new Set(data.ids).size===w.count&&data.ids.every(id=>w.candidates.some(t=>t.id===id)),'Genau '+w.count+' verschiedene Teams auswählen.');
+  await c.query('UPDATE event_control SET wildcard_result=$1 WHERE id=1',[JSON.stringify(data)]);return {audit:data};
+ }
  if(action==='tie_order'){await setTieOrder(data.group,data.ids,c);return {audit:data};}
  throw Error('Unbekannte Aktion.');
 });}
 export async function createTurbo(actorId,{sessionId,sideA,sideB,coordinatorId,playedOn},key){return transact(actorId,'turbo_created',key,async(c,a)=>{lead(a);
- const session=await one(c,'SELECT * FROM turbo_sessions WHERE id=$1 AND NOT finished',[sessionId]);requireThat(session,'Aktive Turbo-Sitzung fehlt.');
+ requireThat(!(await one(c,'SELECT 1 FROM turbo_days WHERE session_id=$1',[sessionId])),'Bitte das Spieltag-Menü verwenden.');const session=await one(c,'SELECT * FROM turbo_sessions WHERE id=$1 AND NOT finished',[sessionId]);requireThat(session,'Aktive Turbo-Sitzung fehlt.');
  requireThat(Array.isArray(sideA)&&Array.isArray(sideB)&&sideA.length&&sideB.length&&sideA.length+sideB.length<=40,'Beide Seiten brauchen Teilnehmer, insgesamt höchstens 40.');
  const personIds=[...sideA,...sideB].filter(x=>x.personId).map(x=>x.personId);requireThat(new Set(personIds).size===personIds.length,'Person doppelt ausgewählt.');
  for(const id of personIds)requireThat((await c.query('SELECT id FROM people WHERE id=$1 AND active',[id])).rowCount,'Teilnehmer fehlt.');
@@ -127,6 +134,7 @@ export async function createTurbo(actorId,{sessionId,sideA,sideB,coordinatorId,p
 });}
 export async function matchAction(actorId,id,action,data={},key){return transact(actorId,'match_'+action,key,async(c,a)=>{
  const m=await getMatch(id,c);
+ if(m.profile)requireThat((await one(c,'SELECT mode FROM event_control')).mode==='turbo','Nur Turbo.');
  if(['assign','start'].includes(action)){const mode=(await one(c,'SELECT mode FROM event_control WHERE id=1')).mode;requireThat(mode===(m.session_id?'turbo':'classic'),'Spiel gehört zum anderen Instanzmodus.');}
  if(m.session_id&&action!=='cancel')requireThat(!(await one(c,'SELECT finished FROM turbo_sessions WHERE id=$1',[m.session_id])).finished,'Turbo-Sitzung ist beendet.');
  if(data.version!==undefined)requireThat(m.version===Number(data.version),'Veralteter Button. Bitte den aktuellen Spielstand öffnen.');
@@ -141,11 +149,12 @@ export async function matchAction(actorId,id,action,data={},key){return transact
   requireThat(controller(a,m),'Nicht für dieses Spiel zuständig.');requireThat(m.status==='live','Spiel läuft nicht.');
   await c.query("UPDATE match_ops SET status='paused',reason=$1,version=version+1 WHERE id=$2",[cleanName(data.reason||'Grund wird ergänzt.',500),m.id]);
  }else if(action==='resume'){
-  requireThat(controller(a,m),'Nicht für dieses Spiel zuständig.');requireThat(m.status==='paused','Spiel ist nicht pausiert.');await checkField(c,m.field_id,m);requireThat(!m.resume_locked||privileged,'Fortsetzung durch Leitung gesperrt.');
+  requireThat(controller(a,m),'Nicht für dieses Spiel zuständig.');requireThat(m.status==='paused','Spiel ist nicht pausiert.');if(!m.profile)await checkField(c,m.field_id,m);requireThat(!m.resume_locked||privileged,'Fortsetzung durch Leitung gesperrt.');
   await c.query("UPDATE match_ops SET status='live',resume_locked=false,version=version+1 WHERE id=$1",[m.id]);
  }else if(action==='report'){
   requireThat(canReport(a,m),'Keine Meldeberechtigung.');if(!privileged&&m.game_id)await checkHelper(c,actorId,m);requireThat(['live','paused','correction'].includes(m.status),'Meldung momentan nicht möglich.');requireThat(['A','B'].includes(data.side),'Gewinner fehlt.');
-  await c.query("UPDATE match_ops SET status='pending',winning_side=$1,reporter_id=$2,ended_at=coalesce(ended_at,now()),version=version+1 WHERE id=$3",[data.side,String(actorId),m.id]);
+  if(m.profile)await c.query("UPDATE match_ops SET status='finished',winning_side=$1,reporter_id=$2,approved_by=$2,ended_at=now(),version=version+1 WHERE id=$3",[data.side,String(actorId),m.id]);
+  else await c.query("UPDATE match_ops SET status='pending',winning_side=$1,reporter_id=$2,ended_at=coalesce(ended_at,now()),version=version+1 WHERE id=$3",[data.side,String(actorId),m.id]);
  }else if(action==='return'){
   lead(a);requireThat(m.status==='pending','Meldung bereits bearbeitet.');await c.query("UPDATE match_ops SET status='correction',reason=$1,version=version+1 WHERE id=$2",[cleanName(data.reason,500),m.id]);
  }else if(action==='approve'){
@@ -180,7 +189,8 @@ export async function closeField(actorId,id,mode,key){return transact(actorId,'f
  return {audit:{fieldId:id,mode}};
 });}
 export async function metricAction(actorId,id,subjectId,metric,kind,key){return transact(actorId,'metric_'+kind,key,async(c,a)=>{
- const m=await getMatch(id,c),privileged=LEADS.includes(a.role);
+ const m=await getMatch(id,c),privileged=!!m.profile||LEADS.includes(a.role);
+ if(m.profile)requireThat(m.profile!=='simple'&&(await one(c,'SELECT mode FROM event_control')).mode==='turbo','Erfassung für diesen Spieltag deaktiviert.');
  if(!privileged&&m.game_id)await checkHelper(c,actorId,m);
  requireThat(['live','correction'].includes(m.status),'Statistiken können jetzt nicht verändert werden.');
  if(kind==='undo'){

@@ -111,3 +111,41 @@ jobs:
           TELEGRAM_BOT_TOKEN: ci-placeholder-unused
           TELEGRAM_ADMIN_IDS: '1'
         run: docker compose -f compose.multi-test.yaml -f docker/ci-multi.yaml down --volumes
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test' && github.repository == '3115a083/ftb'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and verify the release image
+        run: |
+          docker build --label org.opencontainers.image.source=https://github.com/3115a083/ftb --label org.opencontainers.image.revision=$GITHUB_SHA -t ghcr.io/3115a083/ftb:sha-$GITHUB_SHA .
+          docker run --rm --read-only ghcr.io/3115a083/ftb:sha-$GITHUB_SHA node --check src/index.js
+          docker compose -f compose.deploy.yaml config --quiet
+          docker compose -f compose.deploy.yaml -f compose.local.yaml config --quiet
+        env:
+          DB_PASSWORD: ci-test-only
+          TURBO_SECRET: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          TOURNAMENT_SECRET: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          GATEWAY_DB_PASSWORD: ci-gateway
+          TURBO_DB_PASSWORD: ci-turbo
+          TOURNAMENT_DB_PASSWORD: ci-classic
+          TELEGRAM_ADMIN_IDS: '1'
+          TELEGRAM_BOT_TOKEN: ci-unused
+          TURBO_URL: https://turbo.example.org
+          TOURNAMENT_URL: https://turnier.example.org
+      - name: Push immutable commit and rolling test tags
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image=ghcr.io/3115a083/ftb
+          docker push "$image:sha-$GITHUB_SHA"
+          if [ "$(git ls-remote origin refs/heads/test | cut -f1)" = "$GITHUB_SHA" ]; then
+            docker tag "$image:sha-$GITHUB_SHA" "$image:test"
+            docker push "$image:test"
+          fi

@@ -433,3 +433,47 @@ test('date inputs are calendar-validated and chart data excludes pending and unq
  const {parseDate,displayDate}=await import('../src/dates.js'),{statisticsCharts}=await import('../src/charts.js');assert.equal(parseDate('27.10.26'),'2026-10-27');assert.equal(displayDate('2026-10-27'),'27.10.26');assert.throws(()=>parseDate('31.02.26'),/Datum/);
  assert.equal(statisticsCharts({rows:[{name:'Ungewertet',qualified:false,played:1,win_rate:1}]}),'');const chart=statisticsCharts({rows:[{name:'Max <Gast>',qualified:true,played:3,win_rate:2/3}]});assert.match(chart,/66.7/);assert.match(chart,/Max &lt;Gast&gt;/);assert.ok(!chart.includes('Max <Gast>'));
 });
+
+import {today,saveGame,dayInfo,inviteTeam,joinTeam,fixDay} from '../src/matchday.js';
+import {parseValues} from '../src/day-menu.js';
+import {qualificationPlan} from '../src/tournament.js';
+test('Three capture levels, live scores without a field, corrections and historical dates',async()=>{
+ const {alice,bob,game}=await fixture();await matchAction(1,game.id,'cancel',{reason:'Test'},key());const date=await today();
+ const config={a:[alice.id],b:[bob.id],date,profile:'advanced'};
+ const {id}=await saveGame(3,config,key());const m=await getMatch(id);
+ assert.equal(m.profile,'advanced');assert.equal(m.field_id,null);
+ await metricAction(3,id,m.roster[0].id,'misses','add',key());
+ await metricAction(3,id,m.roster[0].id,'hits','add',key());
+ await matchAction(3,id,'report',{side:'A',version:m.version},key());
+ const done=await getMatch(id);assert.equal(done.status,'finished');
+ await fixDay(4,id,done.version,'B',key());
+ await assert.rejects(()=>fixDay(3,id,done.version,'A',key()),/geändert/);
+ await assert.rejects(()=>saveGame(3,{...config,profile:'simple'},key()),/andere Erfassung/);
+ await saveGame(3,{...config,date:'2021-12-31',profile:'simple',winner:'A'},key());
+ await saveGame(4,{...config,date:'2022-01-01',profile:'standard',winner:'B',values:parseValues('1 3 0 - 4','standard')},key());
+ const r=(await turboStats(null,db,{year:'2022'})).rows.find(x=>x.id===alice.id);
+ assert.equal(r.metrics.hits,3);assert.equal(r.metrics.received,0);assert.equal(r.metrics.distributed,null);
+ assert.equal((await turboStats(null,db,{year:'2021'})).rows.find(x=>x.id===alice.id).wins,1);
+ await assert.rejects(()=>saveGame(4,{...config,date:'2022-01-02',profile:'simple',winner:'B',values:{0:{hits:1}}},key()),/Messwert/);
+ assert.equal(await dayInfo('2022-01-02'),undefined);
+});
+test('Team link allows a member to start simple games, no hidden metrics or role escalation',async()=>{
+ const {alice,bob,game}=await fixture();await matchAction(1,game.id,'cancel',{reason:'Test'},key());const {token}=await inviteTeam(1,true);
+ await joinTeam({id:9,first_name:'Bea'},token);assert.equal((await actor(9)).role,'helper');
+ await assert.rejects(()=>inviteTeam(9,true),/Administration/);
+ await inviteTeam(1,false);await assert.rejects(()=>joinTeam({id:10},token),/ungültig/);
+ const {id}=await saveGame(9,{a:[alice.id],b:[bob.id],date:await today(),profile:'simple'},key());
+ await assert.rejects(()=>metricAction(9,id,0,'round','add',key()),/deaktiviert/);
+ await matchAction(9,id,'report',{side:'B'},key());
+ assert.equal((await getMatch(id)).status,'finished');
+});
+test('Last qualifying slot cannot be decided alphabetically',async()=>{
+ for(const g of ['A','B','C']){
+  const ids=[];for(let i=0;i<3;i++)ids.push((await db.query('INSERT INTO teams(name,group_name) VALUES($1,$2) RETURNING id',[g+i,g])).rows[0].id);
+  for(const [a,b] of [[0,1],[0,2],[1,2]])await db.query("INSERT INTO games(group_name,phase,status,home_team_id,away_team_id,winner_team_id) VALUES($1,'group','finished',$2,$3,$2)",[g,ids[a],ids[b]]);
+ }
+ const {wildcard:w}=await qualificationPlan();assert.equal(w.count,1);assert.equal(w.candidates.length,3);
+ const chosen=w.candidates[2].id;
+ await setup(1,'wildcard',{signature:w.signature,ids:[chosen]},key());
+ assert.equal((await qualificationPlan()).qualified.at(-1).id,chosen);
+});
