@@ -20,3 +20,11 @@ table,.numbers,.streak,.form-panel{font-variant-numeric:tabular-nums}
 :focus-visible{outline:3px solid var(--link);outline-offset:3px}
 @media(max-width:480px){.brand-text,h1,h2,.filters label,.filters select{min-width:0;max-width:100%;overflow-wrap:anywhere}.rank td,.rank th{padding-inline:4px;overflow-wrap:anywhere}.nav{flex-wrap:wrap}}
 @media(prefers-reduced-motion:no-preference){.winner{animation:celebrate .55s ease-out}@keyframes celebrate{from{transform:translateY(.6rem);opacity:.2}to{transform:none;opacity:1}}}
+
+/* Großbildschirm, Zugriff und Live-Daten wie auf der Startseite. */
+.stadium .nav,.stadium #my-games,.stadium #favorite-hint,.stadium .footer-tools,.stadium .brand-text p,.stadium .text-link{display:none!important}
+.stadium .wrap{width:96%;max-width:none}
+.stadium main{font-size:clamp(1rem,1.35vw,2.4rem)}
+.stadium .match h3{font-size:1.28em}
+.stadium .section-head a{font-size:1rem}
+@media(min-width:1000px){.stadium .fields,.stadium #live-next,.stadium #live-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21em),1fr));gap:1em}}

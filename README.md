@@ -1,5 +1,7 @@
 # FTB
 
+> **0.5.0-rc.1 für zwei Instanzen**. Starte mit [Deploy und Test](docs/deployment.md) und [compose.deploy.yaml](compose.deploy.yaml). Die weiter unten beschriebenen älteren Teststacks sind separate Alternativen.
+
 FTB ist eine selbst gehostete Turnierplattform mit öffentlicher oder passwortgeschützter Website. Die Verwaltung erfolgt über Telegram. Pro Instanz wird im Bot ein Teamturnier oder der Turbo-Modus eingestellt.
 
 ## Funktionen

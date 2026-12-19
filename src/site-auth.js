@@ -9,7 +9,7 @@ const fresh=()=>randomBytes(24).toString('base64url');
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export function cookies(req){return Object.fromEntries((req.headers.cookie||'').split(';').map(x=>x.trim().split(/=(.*)/s)).filter(x=>x.length>1).map(([k,v])=>[k,v]));}
 const secure=()=>process.env.ALLOW_HTTP_TEST!=='1';
-const cookieName=kind=>(secure()?'__Host-':'')+'ftb-'+kind;
+const cookieName=kind=>(secure()?'__Host-':'')+'ftb-'+(process.env.INSTANCE_ID?process.env.INSTANCE_ID+'-':'')+kind;
 function setCookie(res,kind,value,{maxAge,httpOnly=true}={}){res.cookie(cookieName(kind),value,{httpOnly,secure:secure(),sameSite:'lax',path:'/',...(maxAge==null?{}:{maxAge})});}
 const readCookie=(req,kind)=>cookies(req)[cookieName(kind)];
 export function csrf(req,res){let token=readCookie(req,'csrf');if(!/^[\w-]{32}$/.test(token||'')){token=fresh();setCookie(res,'csrf',token);}return token;}
