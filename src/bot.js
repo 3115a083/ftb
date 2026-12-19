@@ -7,6 +7,7 @@ import { parseImport } from './imports.js';
 import { parseDate, displayDate } from './dates.js';
 import { remoteBot } from './bot-transport.js';
 import { siteConfig, configureSite, saveSiteAccount } from './site-control.js';
+import { mcpConsent, revokeMcp } from './mcp-consent.js';
 import { confirmWebLogin } from './site-auth.js';
 import TelegramBot from 'node-telegram-bot-api';
 import { randomBytes } from 'node:crypto';
@@ -207,6 +208,7 @@ export function createBotController(bot,{username}={}){
   const m=q.message,id=q.from.id,chat=m?.chat?.id;if(!privateMessage({...m,from:q.from}))return;
   await bot.answerCallbackQuery(q.id).catch(()=>{});
   const data=q.data||'';
+  if(data.startsWith('ml:')){await mcpConsent(data.slice(3),id,true);return send(chat,'MCP-Zugriff bestätigt. Kehre zum Browser zurück.');}
   if(data.startsWith('wl:')){await confirmWebLogin(data.slice(3),id,true);return send(chat,'Website-Anmeldung bestätigt. Kehre zum Browser zurück.');}
   requireThat(Buffer.byteLength(data)<=64,'Ungültige Aktion.');const p=data.split(':'),a=await actor(id);
   if(p[0]==='acceptTeam'){await joinTeam(q.from,p[1]);return home(chat,id);}
@@ -424,6 +426,13 @@ export function createBotController(bot,{username}={}){
   if(['group','supergroup'].includes(m.chat?.type)){const addressed=/^\/\w+@(\w+)/.exec(m.text||'')?.[1];if(username&&addressed&&addressed.toLowerCase()!==username.toLowerCase())return;return groupMessage(bot,m);}
   if(!privateMessage(m))return;const id=m.from.id,chat=m.chat.id,text=m.text||'',command=text.match(/^\/(\w+)(?:@\w+)?(?:\s|$)/)?.[1];
   if(command){
+   if(command==='mcp_widerrufen'){await revokeMcp(id);return send(chat,'Alle deine MCP-Anmeldungen widerrufen.');}
+   const mcp=/^\/start(?:@\w+)? mcp_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);
+   if(mcp&&mcp[1]===(process.env.INSTANCE_ID||'local')){const v=await mcpConsent(mcp[2],id);return send(chat,`MCP-Zugriff für ${v.origin}
+Rückgabe an: ${new URL(v.redirect_uri).hostname}
+Rechte: ${v.scopes.join(', ')}
+Browser-Code: ${v.code}
+Nur bestätigen, wenn du diese Anmeldung selbst gestartet hast und der Code übereinstimmt.`,[[button('MCP-Zugriff bestätigen','ml:'+mcp[2])]]);}
    const team=/^\/start(?:@\w+)? team_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);
    if(team&&team[1]===(process.env.INSTANCE_ID||'local'))return send(chat,'Turbo-Team beitreten? Du kannst danach Spiele erfassen.',[[button('Team beitreten','acceptTeam:'+team[2])],back('abort','Abbrechen')]);
    if(command==='start'&&/^\/start(?:@\w+)? web_/.test(text)){const token=/^\/start(?:@\w+)? web_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);requireThat(token&&token[1]===(process.env.INSTANCE_ID||'local'),'Anmeldung gehört zu einer anderen Instanz.');const preview=await confirmWebLogin(token[2],id);return send(chat,`Website-Anmeldung für ${preview.site}\nBrowser-Code: ${preview.code}\nNur bestätigen, wenn du diese Anmeldung selbst im Browser begonnen hast und der Code dort übereinstimmt.`,[[button('Meine Browser-Anmeldung bestätigen','wl:'+token[2])]]);}

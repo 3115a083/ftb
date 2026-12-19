@@ -148,3 +148,28 @@ CREATE TABLE IF NOT EXISTS annual_balances(
 );
 CREATE INDEX IF NOT EXISTS metrics_subject ON metric_events(subject_id) WHERE undone_by IS NULL;
 ALTER TABLE site_accounts ADD COLUMN IF NOT EXISTS team_member boolean NOT NULL DEFAULT false;
+
+-- OAuth clients and grants are isolated in the Turbo database. Bearer credentials
+-- and browser bindings are stored as hashes; no Telegram token enters this service.
+CREATE TABLE IF NOT EXISTS mcp_clients (
+ id text PRIMARY KEY, metadata jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_consent (
+ token_hash text PRIMARY KEY, binding_hash text NOT NULL,
+ client_id text NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,
+ admin_id bigint NOT NULL, origin text NOT NULL,
+ redirect_uri text NOT NULL, scopes text[] NOT NULL,
+ challenge text NOT NULL, state text, approved boolean NOT NULL DEFAULT false,
+ expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_codes (
+ code_hash text PRIMARY KEY, client_id text NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,
+ admin_id bigint NOT NULL, origin text NOT NULL, redirect_uri text NOT NULL,
+ scopes text[] NOT NULL, challenge text NOT NULL, expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_grants (
+ access_hash text PRIMARY KEY, refresh_hash text UNIQUE NOT NULL,
+ client_id text NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,
+ admin_id bigint NOT NULL, origin text NOT NULL, scopes text[] NOT NULL,
+ access_expires_at timestamptz NOT NULL, refresh_expires_at timestamptz NOT NULL
+);

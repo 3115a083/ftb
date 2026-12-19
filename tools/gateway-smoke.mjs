@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
 import { createGateway } from '../src/gateway.js';
@@ -21,6 +22,15 @@ try{
  await gateway.onCallback(q(originalFields));await click('Feld hinzufügen');await gateway.onMessage({from:{id:1},chat:message.chat,message_id:101,text:'Echtes RPC-Testfeld'});await click('Speichern');
  assert.equal((await pools[1].query('SELECT name FROM fields')).rows[0].name,'Echtes RPC-Testfeld');assert.equal((await pools[2].query('SELECT count(*)::int n FROM fields')).rows[0].n,0);
  await gateway.onCallback(q('select:turbo'));assert.match(messages.at(-1).text,/Jahresrunde/);await gateway.onCallback(q(originalFields));assert.match(messages.at(-1).text,/Tagesturnier/);assert.ok(messages.at(-1).options.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('RPC-Testfeld')));
+ // OAuth deep links target Turbo even when the administrator has selected Classic.
+ const oauthToken='x'.repeat(32),oauthHash=createHash('sha256').update(oauthToken).digest('hex');
+ await pools[2].query("INSERT INTO mcp_clients VALUES('smoke','{}')");
+ await pools[2].query(`INSERT INTO mcp_consent(token_hash,binding_hash,client_id,admin_id,origin,redirect_uri,scopes,challenge,expires_at) VALUES($1,'binding','smoke',1,'https://mcp.example.org','https://chatgpt.com/connector_platform_oauth_redirect',ARRAY['stats:read'],'challenge',now()+interval '5 minutes')`,[oauthHash]);
+ await gateway.onCallback(q('select:classic'));
+ await gateway.onMessage({from:{id:1},chat:message.chat,message_id:113,text:'/start mcp_turbo_'+oauthToken});
+ assert.match(messages.at(-1).text,/Jahresrunde.*\nMCP-Zugriff/);
+ await click('MCP-Zugriff bestätigen');
+ assert.equal((await pools[2].query('SELECT approved FROM mcp_consent WHERE token_hash=$1',[oauthHash])).rows[0].approved,true);
  // Group binding must survive the full gateway -> app -> Telegram RPC roundtrip.
  await gateway.onCallback(q('select:turbo'));await click('Zugänge & Einstellungen');await click('Gruppen & Updates');await click('Gruppe verbinden');
  const bind=/\/ftb_verbinden@FtbSyntheticBot turbo [a-f0-9]{36}/.exec(messages.at(-1).text)?.[0];assert.ok(bind,'Private invite includes explicit bot mention');

@@ -572,3 +572,53 @@ test('History import previews the day profile and assigns measured values to the
  assert.equal((await dayInfo(game.date)).profile,'advanced');
  assert.equal((await turboStats(null,db,{year:'2020'})).rows.find(r=>r.id===alice.id).metrics.hits,3);
 });
+
+test('Integrated OAuth: DCR, Telegram consent, bound browser, PKCE, refresh and revocation',async()=>{
+ const {createMcpApp}=await import('../src/mcp.js');
+ const {createHash}=await import('node:crypto');
+ const {revokeMcp}=await import('../src/mcp-consent.js');
+ await fixture();
+ const origin='https://mcp.example.org',resource=origin+'/mcp',redirect='https://chatgpt.com/connector_platform_oauth_redirect';
+ const app=createMcpApp({MCP_ORIGIN:origin,MCP_ADMIN_ID:'1',MCP_IMPORTS:'1'},undefined,{getBotName:async()=> 'FtbSyntheticBot'});
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ const base='http://127.0.0.1:'+server.address().port;
+ const call=(path,body,headers={})=>fetch(base+path,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',...headers},body:new URLSearchParams(body),redirect:'manual'});
+ const register=async(uri,method='none')=>fetch(base+'/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({redirect_uris:[uri],token_endpoint_auth_method:method,grant_types:['authorization_code','refresh_token'],response_types:['code']})});
+ const rpc=token=>fetch(base+'/mcp',{method:'POST',headers:{...(token?{authorization:'Bearer '+token}:{}),'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+ try{
+  const unauthorized=await rpc();assert.equal(unauthorized.status,401);assert.match(unauthorized.headers.get('www-authenticate'),/oauth-protected-resource/);
+  const md=await fetch(base+'/.well-known/oauth-protected-resource/mcp').then(r=>r.json());
+  const as=await fetch(base+'/.well-known/oauth-authorization-server').then(r=>r.json());
+  assert.equal(md.resource,resource);assert.equal(md.authorization_servers[0],as.issuer);assert.equal(as.token_endpoint,origin+'/token');assert.deepEqual(as.code_challenge_methods_supported,['S256']);
+  assert.equal((await register('https://evil.example/callback')).status,400);
+  const reg=await register(redirect);assert.equal(reg.status,201);const client=(await reg.json()).client_id;
+  const verifier='v'.repeat(43),challenge=createHash('sha256').update(verifier).digest('base64url');
+  const auth=await fetch(base+'/authorize?'+new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource,scope:'stats:read imports:draft',state:'test-state'}),{redirect:'manual'});
+  assert.equal(auth.status,200);const html=await auth.text();const token=/start=mcp_turbo_([\w-]{32})/.exec(html)[1];const cookie=cookiePair(auth);
+  assert.match(auth.headers.get('set-cookie'),/Secure/);
+  const complete=(c=cookie)=>call('/oauth/complete',{token},{cookie:c,origin});
+  assert.equal((await complete('')).status,403);assert.match(await (await complete()).text(),/fehlt noch/);
+  let msg;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return {message_id:1};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
+  const old=process.env.INSTANCE_ID;process.env.INSTANCE_ID='turbo';
+  try {
+   const start=id=>ctl.onMessage({from:{id},chat:{id,type:'private'},message_id:1,text:'/start mcp_turbo_'+token});
+   await start(3);assert.match(msg.text,/nicht erlaubt/);
+   await start(1);assert.match(msg.text,/Browser-Code/);const button=msg.options.reply_markup.inline_keyboard[0][0];assert.equal(button.text,'MCP-Zugriff bestätigen');
+   await ctl.onCallback({id:key(),from:{id:1},message:{chat:{id:1,type:'private'},message_id:1},data:button.callback_data});
+   assert.match(msg.text,/bestätigt/);
+  }finally{if(old===undefined)delete process.env.INSTANCE_ID;else process.env.INSTANCE_ID=old;}
+  const done=await complete();assert.equal(done.status,303);const url=new URL(done.headers.get('location'));assert.equal(url.searchParams.get('state'),'test-state');const code=url.searchParams.get('code');assert.ok(code);
+  assert.equal((await complete()).status,403);
+  const grant={grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:redirect,resource,client_id:client};
+  assert.equal((await call('/token',{...grant,code_verifier:'x'.repeat(43)})).status,400);
+  assert.equal((await call('/token',{...grant,resource:'https://other.example/mcp'})).status,400);
+  assert.equal((await call('/token',{...grant,redirect_uri:'https://evil.example'})).status,400);
+  const exchange=await call('/token',grant);assert.equal(exchange.status,200);const access=await exchange.json();assert.ok(access.access_token);assert.equal((await call('/token',grant)).status,400);
+  const tools=await rpc(access.access_token);assert.equal(tools.status,200);assert.match(await tools.text(),/prepare_history/);
+  const refresh={grant_type:'refresh_token',client_id:client,refresh_token:access.refresh_token,resource,scope:'stats:read'};
+  const rotated=await call('/token',refresh);assert.equal(rotated.status,200);const next=await rotated.json();
+  assert.equal((await rpc(access.access_token)).status,401);assert.equal((await call('/token',refresh)).status,400);
+  const read=await rpc(next.access_token);assert.equal(read.status,200);assert.doesNotMatch(await read.text(),/prepare_history/);
+  await revokeMcp(1);assert.equal((await rpc(next.access_token)).status,401);
+ } finally {await new Promise(r=>server.close(r));}
+});

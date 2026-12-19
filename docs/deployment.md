@@ -50,23 +50,31 @@ Zwei HTTP-Ressourcen ohne Pfadumschreibung einrichten. TOURNAMENT_URL und TURBO_
 
 ## Optionales MCP für Turbo
 
-Separater HTTPS-Host zum internen Port 3090. Ein externer OAuth-Anbieter muss JWT-Zugriffstoken mit passendem Aussteller, Schlüsseln, Subject und der Audience https://mcp.website.de/mcp ausstellen. Telegram bestätigt Importe. FTB stellt selbst keine OAuth-Token aus.
+OAuth und MCP laufen gemeinsam auf einer HTTPS-Subdomain (Port 3090). Standardmäßig bestätigt der vorhandene Telegram-Bot den OAuth-Zugriff. Kein zusätzlicher Auth-Dienst oder Bot-Token erforderlich.
 
 ```dotenv
+MCP_PORT=3090
 MCP_ORIGIN=https://mcp.website.de
-MCP_ISSUER=https://auth.website.de
-MCP_JWKS_URL=https://auth.website.de/.well-known/jwks.json
-MCP_SUBJECT=SUBJECT_BEIM_ANBIETER
+MCP_AUTH_MODE=telegram
 MCP_ADMIN_ID=NUMERISCHE_TELEGRAM_ADMIN_ID
 MCP_PSEUDONYMS=1
-MCP_IMPORTS=0
+MCP_IMPORTS=1
+# Optional: genaue Rückruf-URL aus der ChatGPT-Pluginverwaltung
+MCP_REDIRECT_URIS=
 ```
 
-Die Beispielwerte in .env ergänzen und anpassen. Ein freigeschaltetes Konto, Scope stats:read. Für Importentwürfe zusätzlich MCP_IMPORTS=1 und Scope imports:draft. Der Admin bestätigt oder verwirft Spiele und Altbilanzen privat mit /importe. MCP_PSEUDONYMS=0 erlaubt Klarnamen. Bei jedem Stack-Befehl mit MCP beide Dateien angeben.
+Der Admin muss in Turbo bereits Administrator sein. Der bisherige externe Modus bleibt mit MCP_AUTH_MODE=external und MCP_ISSUER, MCP_JWKS_URL, MCP_SUBJECT nutzbar. Diese drei Variablen werden im Telegram-Modus ignoriert.
 
 ```sh
+docker compose -f compose.deploy.yaml -f compose.mcp.yaml pull
 docker compose -f compose.deploy.yaml -f compose.mcp.yaml up -d --wait
 ```
+
+Pangolin: HTTP-Ressource mcp.website.de, internes Ziel DOCKER-HOST:3090, HTTPS aktiv, kein Path Rewrite und keine zusätzliche Pangolin-Anmeldung. Alle Pfade einschließlich /.well-known, /register, /authorize, /token, /revoke, /oauth/complete und /mcp müssen erreichbar sein.
+
+In ChatGPT ein eigenes Plugin mit der MCP-URL https://mcp.website.de/mcp und OAuth erstellen. Dynamische Clientregistrierung (DCR) verwenden. Die URL der Rückleitung aus der Pluginverwaltung kann exakt über MCP_REDIRECT_URIS zugelassen werden. Ohne diese Einstellung akzeptiert FTB die regulären HTTPS-Callbacks von chatgpt.com. Die Discovery-Endpunkte liefern die OAuth-Einstellungen automatisch.
+
+Im Browser Telegram öffnen, den angezeigten Code vergleichen, im privaten Bot den MCP-Zugriff bestätigen und im Browser auf Weiter zu ChatGPT klicken. Der Anmeldevorgang ist fünf Minuten gültig. Zugriffstokens gelten 15 Minuten, Refresh-Tokens maximal 30 Tage und rotieren bei Verwendung. Zum Widerruf in der Turbo-Instanz /mcp_widerrufen senden. Nur der konfigurierte Administrator kann Zugang erhalten. Scope stats:read erlaubt Statistikabfragen. MCP_IMPORTS=1 und Scope imports:draft erlauben Entwürfe. Der Admin bestätigt oder verwirft Spiele und Altbilanzen weiterhin separat mit /importe. MCP_PSEUDONYMS=0 erlaubt Namen. Eine erfolgreiche OAuth-Anmeldung übernimmt keine Spieländerungen.
 
 Für prepare_history sind bis zu 100 Einträge pro Entwurf möglich. Spieler-IDs zuerst mit players abfragen. Beispiel für ein einzelnes Spiel mit optionalen Werten einer Person.
 

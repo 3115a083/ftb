@@ -145,13 +145,18 @@ jobs:
           TELEGRAM_ADMIN_IDS: '1'
           TELEGRAM_BOT_TOKEN: ci-unused
           ALLOW_HTTP_TEST: '1'
+          MCP_ORIGIN: https://mcp.example.org
+          MCP_ADMIN_ID: '1'
         run: |
           sh tools/configure.sh .env.ci
-          stack() { docker compose --env-file .env.ci -p ftb-ci-deploy -f compose.deploy.yaml -f docker/ci-multi.yaml "$@"; }
+          stack() { docker compose --env-file .env.ci -p ftb-ci-deploy -f compose.deploy.yaml -f compose.mcp.yaml -f docker/ci-multi.yaml "$@"; }
           trap 'stack down --volumes' EXIT
-          stack up -d --wait --wait-timeout 160 turnier turbo
+          stack up -d --wait --wait-timeout 160 turnier turbo mcp
           curl --fail http://127.0.0.1:3080/ | grep -q Teamturnier
           curl --fail http://127.0.0.1:3081/ | grep -q Turbo
+          curl --fail http://127.0.0.1:3090/.well-known/oauth-authorization-server | grep -q 'https://mcp.example.org/token'
+          curl --fail http://127.0.0.1:3090/.well-known/oauth-protected-resource/mcp | grep -q 'https://mcp.example.org/mcp'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3090/mcp)" = 401
           stack exec -T db pg_dump -U postgres -Fc ftb_turbo > "$RUNNER_TEMP/turbo.dump"
           stack exec -T db createdb -U postgres ftb_restore_test
           stack exec -T db pg_restore -U postgres -d ftb_restore_test --exit-on-error < "$RUNNER_TEMP/turbo.dump"

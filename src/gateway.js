@@ -61,7 +61,7 @@ export async function createGateway({bot,pool,instances,request=fetch}){
     if(!saved){await bot.answerCallbackQuery(payload.id,{text:'Button abgelaufen. Bitte /instanzen öffnen.'}).catch(()=>{});return;}
     instance=instances.find(x=>x.id===saved.instance_id);payload={...payload,data:saved.data};
    }else{
-    const login=/^\/start(?:@\w+)? (?:team|web)_([a-z0-9-]{1,12})_[\w-]{32}$/.exec(payload.text||'');
+    const login=/^\/start(?:@\w+)? (?:team|web|mcp)_([a-z0-9-]{1,12})_[\w-]{32}$/.exec(payload.text||'');
     const selected=login?login[1]:(await pool.query('SELECT instance_id FROM gateway_selection WHERE actor_id=$1',[String(user.id)])).rows[0]?.instance_id;
     instance=instances.find(x=>x.id===selected);
    }

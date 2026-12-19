@@ -10,6 +10,7 @@ import { db } from "./db.js";
 import { historyInput, draftHistory } from "./history.js";
 import { turboStats } from "./statistics.js";
 import { insights } from "./insights.js";
+import { installTelegramOAuth } from "./mcp-oauth.js";
 import { today } from "./matchday.js";
 const output = (x) => ({
   content: [{ type: "text", text: JSON.stringify(x) }],
@@ -28,14 +29,17 @@ const https = (value) => {
 };
 export function createMcpApp(
   env,
-  keys = createRemoteJWKSet(https(env.MCP_JWKS_URL)),
+  keys,
+  oauthOptions,
 ) {
   const app = express(),
-    issuer = env.MCP_ISSUER,
+    external = env.MCP_AUTH_MODE === "external" || Boolean(keys),
+    issuer = external ? env.MCP_ISSUER : new URL(env.MCP_ORIGIN).origin + "/",
     origin = https(env.MCP_ORIGIN).origin,
     resource = origin + "/mcp";
   https(issuer);
-  if (!env.MCP_SUBJECT || !/^\d+$/.test(env.MCP_ADMIN_ID))
+  if (!external && https(env.MCP_ORIGIN).pathname !== "/") throw Error("MCP_ORIGIN ohne Pfad angeben.");
+  if ((external && !env.MCP_SUBJECT) || !/^\d+$/.test(env.MCP_ADMIN_ID))
     throw Error("MCP-Zuordnung fehlt.");
   const scopes = [
       "stats:read",
@@ -44,11 +48,14 @@ export function createMcpApp(
     pseudo = env.MCP_PSEUDONYMS !== "0";
   const metadata = origin + "/.well-known/oauth-protected-resource/mcp";
   app.disable("x-powered-by");
-  app.use(rateLimit({ windowMs: 60000, limit: 120 }));
+  app.set("trust proxy", env.TRUST_PROXY === "1" ? 1 : false);
+  app.use(rateLimit({ windowMs: 60000, limit: 300 }));
   app.get("/readyz", async (req, res) => {
     await today();
     res.send("ok");
   });
+  if (external) keys ??= createRemoteJWKSet(https(env.MCP_JWKS_URL));
+  const provider = external ? null : installTelegramOAuth(app, env, origin, scopes, oauthOptions);
   app.get(
     [
       "/.well-known/oauth-protected-resource/mcp",
@@ -63,7 +70,7 @@ export function createMcpApp(
   );
   app.post("/mcp", express.json({ limit: "96kb" }), async (req, res) => {
     res.set("Cache-Control", "no-store");
-    if (req.headers.origin && req.headers.origin !== origin)
+    if (req.headers.origin && ![origin, "https://chatgpt.com"].includes(req.headers.origin))
       return res.sendStatus(403);
     let claims;
     try {
@@ -71,7 +78,10 @@ export function createMcpApp(
         req.headers.authorization || "",
       )?.[1];
       if (!token) throw Error();
-      claims = (
+      if (provider) {
+        const info = await provider.verifyAccessToken(token);
+        claims = {sub: env.MCP_ADMIN_ID, scope: info.scopes.join(" ")};
+      } else claims = (
         await jwtVerify(token, keys, {
           issuer,
           audience: resource,
@@ -86,7 +96,7 @@ export function createMcpApp(
         .sendStatus(401);
     }
     const id = env.MCP_ADMIN_ID;
-    if (claims.sub !== env.MCP_SUBJECT) return res.sendStatus(403);
+    if (claims.sub !== (external ? env.MCP_SUBJECT : env.MCP_ADMIN_ID)) return res.sendStatus(403);
     const permissions = scopes.filter((s) =>
       String(claims.scope || "")
         .split(" ")
