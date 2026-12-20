@@ -17,8 +17,8 @@ try{
  for(const instance of instances){let ready=false;for(let i=0;i<100;i++){try{ready=(await fetch(instance.url+'/healthz')).ok;}catch{}if(ready)break;await new Promise(r=>setTimeout(r,150));}assert.ok(ready,'Instance must start through the gateway');}
  assert.match(await fetch(instances[0].url).then(r=>r.text()),/Teamturnier/);assert.match(await fetch(instances[1].url).then(r=>r.text()),/Turbo/);
  const message={chat:{id:1,type:'private'},message_id:100};const q=data=>({id:'synthetic-'+messages.length,from:{id:1},message,data});
- const click=async text=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.text===text);assert.ok(b,'Missing button '+text);await gateway.onCallback(q(b.callback_data));};
- await gateway.onCallback(q('select:classic'));const originalFields=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.text==='Spielfelder').callback_data;
+ const click=async text=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.text===text||b.text.replace(/^[\p{Extended_Pictographic}\p{Emoji_Presentation}]\uFE0F?\s+/u,'')===text);assert.ok(b,'Missing button '+text);await gateway.onCallback(q(b.callback_data));};
+ await gateway.onCallback(q('select:classic'));const originalFields=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.text==='📍 Spielfelder').callback_data;
  await gateway.onCallback(q(originalFields));await click('Feld hinzufügen');await gateway.onMessage({from:{id:1},chat:message.chat,message_id:101,text:'Echtes RPC-Testfeld'});await click('Speichern');
  assert.equal((await pools[1].query('SELECT name FROM fields')).rows[0].name,'Echtes RPC-Testfeld');assert.equal((await pools[2].query('SELECT count(*)::int n FROM fields')).rows[0].n,0);
  await gateway.onCallback(q('select:turbo'));assert.match(messages.at(-1).text,/Jahresrunde/);await gateway.onCallback(q(originalFields));assert.match(messages.at(-1).text,/Tagesturnier/);assert.ok(messages.at(-1).options.reply_markup.inline_keyboard.flat().some(b=>b.text.includes('RPC-Testfeld')));
@@ -28,7 +28,7 @@ try{
  await pools[2].query(`INSERT INTO mcp_consent(token_hash,binding_hash,client_id,admin_id,origin,redirect_uri,scopes,challenge,expires_at) VALUES($1,'binding','smoke',1,'https://mcp.example.org','https://chatgpt.com/connector_platform_oauth_redirect',ARRAY['stats:read'],'challenge',now()+interval '5 minutes')`,[oauthHash]);
  await gateway.onCallback(q('select:classic'));
  await gateway.onMessage({from:{id:1},chat:message.chat,message_id:113,text:'/start mcp_turbo_'+oauthToken});
- assert.match(messages.at(-1).text,/Jahresrunde.*\nMCP-Zugriff/);
+ assert.match(messages.at(-1).text,/Jahresrunde.*\n🔐 MCP-Zugriff/);
  await click('MCP-Zugriff bestätigen');
  assert.equal((await pools[2].query('SELECT approved FROM mcp_consent WHERE token_hash=$1',[oauthHash])).rows[0].approved,true);
  // Group binding must survive the full gateway -> app -> Telegram RPC roundtrip.

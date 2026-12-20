@@ -7,6 +7,8 @@ import { changeRole, requestAdmission, setEventPassword, approveAdmission } from
 import { turboStats, statisticsCsv } from '../src/statistics.js';
 import { statisticsPdf } from '../src/pdf.js';
 import { createBotController } from '../src/bot.js';
+import { buttonLabel } from '../src/bot-labels.js';
+const matchesLabel=(actual,expected)=>actual===expected||actual.replace(/^(?:[\p{Extended_Pictographic}\p{Emoji_Presentation}]\uFE0F?|0️⃣)\s+/u,'')===expected;
 let db,stop;
 before(async()=>{({db,stop}=await database());});
 after(async()=>{await stop();});
@@ -14,7 +16,7 @@ beforeEach(async()=>{
  await db.query('TRUNCATE group_invites,telegram_groups,bot_ui_messages,site_sessions,site_accounts,site_challenges,teams,people,staff,fields,turbo_sessions,match_ops,match_roster,metric_events,join_requests,login_limits,operation_requests,audit_log,event_control RESTART IDENTITY CASCADE');
  await db.query('INSERT INTO event_control(id) VALUES(1)');
  await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES(1,'Admin','admin'),(2,'Leitung','lead'),(3,'Helfer','helper'),(4,'Helfer zwei','helper')");
- await db.query('UPDATE settings SET winner_team_id=NULL,tournament_finished=false');
+ await db.query('UPDATE settings SET winner_team_id=NULL,tournament_finished=false,demo_enabled=false');
 });
 let seq=0;const key=()=>`test-${++seq}`;
 async function fixture({guest=false}={}){
@@ -198,7 +200,7 @@ test('an unlinked helper is not a participant merely because a guest has no pers
 test('Telegram wizard creates a round-local guest using names and buttons',async()=>{
  const f=await fixture(),messages=[];const bot={sendMessage:async(chat,text,options)=>{messages.push({text,options});return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}};
  const controller=createBotController(bot);const q=data=>({id:key(),data,from:{id:2},message:{chat:{id:2,type:'private'}}});
- const click=async label=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(x=>x.text===label);assert.ok(b,`Button ${label}`);await controller.onCallback(q(b.callback_data));};
+ const click=async label=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,`Button ${label}`);await controller.onCallback(q(b.callback_data));};
  await controller.onCallback(q('turbo:'+f.session.id+':manual'));await click('Alice');await click('Auswahl übernehmen');
  await click('Bob');await click('Auswahl übernehmen');
  await controller.onMessage({message_id:44,from:{id:2},chat:{id:2,type:'private'},text:'Gast nur jetzt'});
@@ -388,7 +390,7 @@ test('bulk imports validate atomically and publish unique named paths with perma
 test('round wizard shuffles only selected people, then guests, and keeps expandable help in place',async()=>{
  const f=await fixture(),excluded=await setup(1,'person_add',{name:'Nicht dabei'},key()),messages=[];
  const controller=createBotController({sendMessage:async(chat,text,options)=>{messages.push({text,options});return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}}),q=data=>({id:key(),data,from:{id:2},message:{chat:{id:2,type:'private'}}});
- const click=async label=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(x=>x.text===label);assert.ok(b,'Missing '+label);await controller.onCallback(q(b.callback_data));};
+ const click=async label=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,'Missing '+label);await controller.onCallback(q(b.callback_data));};
  await controller.onCallback(q('turbo:'+f.session.id+':manual'));await click('Alice');await click('Auswahl übernehmen');await click('Bob');await click('Auswahl übernehmen');await click('Zurück');await click('Zurück');await click('Bob');await click('Auswahl übernehmen');assert.deepEqual(controller.drafts.get('2').values.sideB,[]);await controller.onCallback(q('abort'));
  await controller.onCallback(q('round_method:'+f.session.id));await click('🎲 Ausgewählte Personen mischen');const draft=controller.drafts.get('2');assert.equal(draft.fields[0].key,'players');
  await click('Alice');assert.ok(messages.at(-1).options.reply_markup.inline_keyboard.flat().some(b=>b.text==='✅ Alice'));await click('Bob');await click('Auswahl übernehmen');assert.equal(draft.fields[draft.step].key,'guestA');await click('Zurück');await click('Überspringen');assert.deepEqual(draft.values.sideA,[]);assert.deepEqual(draft.values.sideB,[]);await click('Zurück');await click('Alice');await click('Bob');await click('Auswahl übernehmen');
@@ -420,7 +422,7 @@ test('group controller rejects administration and foreign bot mentions while lin
  const sent=[],controller=createBotController({sendMessage:async(chat,text,options)=>{sent.push({text,options});return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}},{username:'FtbTestBot'});
  await controller.onMessage({message_id:1,chat:{id:-22,type:'group'},from:{id:1},text:'/seite'});await controller.onMessage({message_id:2,chat:{id:-22,type:'group'},from:{id:1},text:'/ftb_verbinden@OtherBot invalid'});assert.equal(sent.length,0);
  const f=await fixture();await controller.onMessage({message_id:3,chat:{id:3,type:'private'},from:{id:3,username:'MaxVerein',first_name:'Max'},text:'/start'});assert.equal((await actor(3)).display_name,'@MaxVerein');assert.match(sent.at(-1).text,/Alice/);assert.doesNotMatch(sent.at(-1).text,/@MaxVerein/);assert.equal((await getMatch(f.game.id)).roster.find(r=>r.person_id===f.alice.id).name,'Alice');
- const privateCallbacks=()=>({id:key(),data:'manage',from:{id:1,first_name:'Max'},message:{chat:{id:1,type:'private'}}});await controller.onCallback(privateCallbacks());const buttons=sent.at(-1).options.reply_markup.inline_keyboard.flat().map(b=>b.text);assert.ok(buttons.includes('Gruppen & Updates'));
+ const privateCallbacks=()=>({id:key(),data:'manage',from:{id:1,first_name:'Max'},message:{chat:{id:1,type:'private'}}});await controller.onCallback(privateCallbacks());const buttons=sent.at(-1).options.reply_markup.inline_keyboard.flat().map(b=>b.text);assert.ok(buttons.includes('🔔 Gruppen & Updates'));
 });
 test('gateway routes group commands only after an acknowledged instance binding',async()=>{
  const {createGateway}=await import('../src/gateway.js');let accepted=false;const forwarded=[],sent=[],instances=[{id:'one',name:'Eins',url:'http://one:3000',secret:'a'.repeat(48)},{id:'two',name:'Zwei',url:'http://two:3000',secret:'b'.repeat(48)}];
@@ -532,7 +534,7 @@ test('Team bot completes the day wizard, advances rounds and saves without a sec
  const {game}=await fixture();await matchAction(1,game.id,'cancel',{reason:'Test'},key());
  let msg,seq=0;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return {message_id:++seq};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
  const from={id:3},chat={id:3,type:'private'};
- const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>x.text===label);assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
+ const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
  await ctl.home(3,3);
  for(const label of ['▶ Jetzt spielen','Erweitert','Alice','Auswahl übernehmen','Bob','Auswahl übernehmen','Überspringen','Überspringen','Jetzt starten','Werte: Alice','Fehlwürfe +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
  assert.match(msg.text,/Sieger: Alice/);
@@ -603,7 +605,7 @@ test('Integrated OAuth: DCR, Telegram consent, bound browser, PKCE, refresh and 
   try {
    const start=id=>ctl.onMessage({from:{id},chat:{id,type:'private'},message_id:1,text:'/start mcp_turbo_'+token});
    await start(3);assert.match(msg.text,/nicht erlaubt/);
-   await start(1);assert.match(msg.text,/Browser-Code/);const button=msg.options.reply_markup.inline_keyboard[0][0];assert.equal(button.text,'MCP-Zugriff bestätigen');
+   await start(1);assert.match(msg.text,/Browser-Code/);const button=msg.options.reply_markup.inline_keyboard[0][0];assert.equal(button.text,'✅ MCP-Zugriff bestätigen');
    await ctl.onCallback({id:key(),from:{id:1},message:{chat:{id:1,type:'private'},message_id:1},data:button.callback_data});
    assert.match(msg.text,/bestätigt/);
   }finally{if(old===undefined)delete process.env.INSTANCE_ID;else process.env.INSTANCE_ID=old;}
@@ -628,8 +630,8 @@ test('Turbo roster list is available to members, skips duplicate names and valid
  await db.query("UPDATE event_control SET mode='turbo' WHERE id=1");
  let msg,seq=0;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return {message_id:++seq};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
  const from={id:3},chat={id:3,type:'private'};
- const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>x.text===label);assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
- await ctl.home(3,3);await click('Spieler hinzufügen');
+ const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
+ await ctl.home(3,3);await click('Spieler & Team');await click('Spieler hinzufügen');
  await ctl.onMessage({from,chat,message_id:99,text:'Max\nAnna, Robin\nmax'});
  assert.match(msg.text,/4 Namen/);
  assert.equal((await db.query('SELECT count(*)::int n FROM people')).rows[0].n,0);
@@ -662,4 +664,52 @@ test('Linked Telegram accounts never replace the player name in public matches, 
    const html=await response.text();assert.match(html,/Alice/,url);assert.doesNotMatch(html,/PrivateAccount|ChangedAccount/,url);
   }
  });
+});
+
+test('Telegram navigation prioritises daily play, keeps setup nested and offers back only when a previous step exists',async()=>{
+ await db.query("UPDATE event_control SET mode='turbo' WHERE id=1");
+ let msg;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
+ const q=data=>({id:key(),from:{id:1},message:{chat:{id:1,type:'private'}},data});
+ const buttons=()=>msg.options.reply_markup.inline_keyboard.flat();
+ const click=async label=>{const b=buttons().find(x=>matchesLabel(x.text,label));assert.ok(b,label);await ctl.onCallback(q(b.callback_data));};
+ await ctl.home(1,1);
+ assert.ok(buttons().some(b=>b.text==='▶ Jetzt spielen'));
+ assert.ok(buttons().some(b=>b.text==='🏆 Jahresrangliste'));
+ assert.ok(!buttons().some(b=>['day:invite','day:revoke','imports','page','tournament','day:person'].includes(b.callback_data)));
+ await click('Spieler & Team');assert.ok(buttons().some(b=>b.text==='🔗 Team einladen'));
+ await click('Spieler hinzufügen');assert.ok(!buttons().some(b=>b.callback_data.startsWith('form:back:')));
+ await click('Abbrechen');assert.match(msg.text,/Spieler & Team/);
+ await click('Spieler hinzufügen');await ctl.onMessage({from:{id:1},chat:{id:1,type:'private'},message_id:123,text:'Max'});
+ await click('Zurück');assert.match(msg.text,/Schritt 1\/1/);assert.ok(!buttons().some(b=>b.callback_data.startsWith('form:back:')));
+ await click('Abbrechen');await click('Übersicht');await click('Zugänge & Einstellungen');
+ assert.ok(buttons().some(b=>b.text==='🌐 Website gestalten'));assert.ok(buttons().some(b=>b.text==='📥 Importentwürfe'));
+ await click('Instanz & Website-Zugang');await click('Alle Website-Sitzungen widerrufen');
+ assert.ok(!buttons().some(b=>b.callback_data.startsWith('form:back:')));
+ await click('Verwerfen');assert.ok(!ctl.drafts.get('1'));
+ assert.equal(buttonLabel('Hilfe','help'),'ℹ️ Hilfe');assert.equal(buttonLabel('Hilfe','form:pick:123:0'),'Hilfe');
+ assert.equal(buttonLabel('✅ Alice','form:pick:123:0'),'✅ Alice');
+});
+
+test('Testdaten appear in both website modes, remain distinct from real records and disappear after clearing',async()=>{
+ const {savePage}=await import('../src/page-settings.js');
+ for(const mode of ['turbo','classic']){
+  await db.query('UPDATE event_control SET mode=$1 WHERE id=1',[mode]);
+  const rosterCount=Number((await db.query('SELECT count(*) n FROM people')).rows[0].n);
+  const matchCount=Number((await db.query('SELECT count(*) n FROM match_ops')).rows[0].n);
+  let msg;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
+  const q=data=>({id:key(),from:{id:1},message:{chat:{id:1,type:'private'}},data});
+  const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,label);await ctl.onCallback(q(b.callback_data));};
+  await ctl.onCallback(q('demo'));await click('Testdaten erstellen');await click('Speichern');assert.match(msg.text,/Testdaten sichtbar/);
+  await loginServer(async base=>{
+   for(const path of ['/','/spielplan','/statistik',mode==='turbo'?'/personen':'/teams']){
+    const res=await fetch(base+path);assert.equal(res.status,200);const html=await res.text();assert.match(html,/class="demo-preview"/,path);assert.match(html,/Test · (Alex|Nord)/,path);assert.doesNotMatch(html,/href="\/spiele\/demo-/);
+   }
+   assert.doesNotMatch(await (await fetch(base+'/api/live')).text(),/Test ·/);
+   if(mode==='turbo')assert.doesNotMatch(await (await fetch(base+'/statistik/gesamt.csv')).text(),/Test ·/);
+   await ctl.onCallback(q('demo'));await click('Testdaten löschen');await click('Speichern');assert.match(msg.text,/Testdaten entfernt/);
+   assert.doesNotMatch(await (await fetch(base+'/')).text(),/class="demo-preview"/);
+  });
+  assert.equal(Number((await db.query('SELECT count(*) n FROM people')).rows[0].n),rosterCount);
+  assert.equal(Number((await db.query('SELECT count(*) n FROM match_ops')).rows[0].n),matchCount);
+ }
 });

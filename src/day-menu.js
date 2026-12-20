@@ -66,12 +66,13 @@ export async function dayMenu({
             "_" +
             token
         : "Einladung widerrufen.",
-      [back()],
+      [back("team_menu")],
     );
   }
   if (action === "person")
     return ask(chat, id, {
       title: "Spieler hinzufügen",
+      cancelTo: "team_menu",
       fields: [{ key: "names", label: "Sende einen Namen oder eine Liste mit mehreren Namen.", hint: "Ein Name pro Zeile oder durch Kommas getrennt. Max\nAnna\nRobin", parse: value => {parseTurboPlayers(value);return value;} }],
       summary: v => {
         const rows=parseTurboPlayers(v.names);
@@ -82,7 +83,7 @@ export async function dayMenu({
         const result = await addPlayers(id, v.names, k);
         return send(chat, result.replayed ? "Liste wurde bereits gespeichert." : result.people+" Spieler hinzugefügt, "+result.skipped+" bereits vorhanden.", [
           [button("Weitere Spieler hinzufügen", "day:person")],
-          back(),
+          back("team_menu"),
         ]);
       },
     });
@@ -91,6 +92,7 @@ export async function dayMenu({
     const side = m.winning_side === "A" ? "B" : "A";
     return ask(chat, id, {
       title: "Sieger korrigieren",
+      cancelTo: "match:" + m.id,
       fields: [],
       summary: () =>
         "Neuer Sieger: " +

@@ -1,9 +1,8 @@
-import { ensureCatalog } from './catalog.js';
 import { db } from './db.js';
 import { transact } from './transactions.js';
 import { LEADS, cleanName, requireThat } from './rules.js';
 import { validatePalette } from './colors.js';
-import { seedDemo, clearDemo } from './tournament.js';
+import { clearDemo } from './tournament.js';
 export function telegramToHtml(text,entities=[]) {
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const open=new Map(),close=new Map();
@@ -37,8 +36,10 @@ export async function savePage(actorId,kind,data,key){return transact(actorId,'p
   if(kind==='sponsor_add')await c.query('INSERT INTO sponsors(name,url,logo) VALUES($1,$2,$3)',[name,url,data.logo||null]);
   else await c.query('UPDATE sponsors SET name=$1,url=$2,logo=$3 WHERE id=$4',[name,url,data.logo||null,data.id]);
  }else if(kind==='sponsor_delete')await c.query('DELETE FROM sponsors WHERE id=$1',[data.id]);
- else if(kind==='demo_seed'){await seedDemo(c);await ensureCatalog(c);}
- else if(kind==='demo_clear')await clearDemo(c);
+ else if(kind==='demo_seed'||kind==='demo_clear'){
+  await clearDemo(c);
+  await c.query('UPDATE settings SET demo_enabled=$1 WHERE id=1',[kind==='demo_seed']);
+ }
  else if(kind==='onboarding'){
   const classic=(await c.query('SELECT mode FROM event_control WHERE id=1')).rows[0].mode==='classic';
   if(classic)requireThat(!(await c.query("SELECT id FROM games WHERE phase='knockout' AND NOT is_demo AND status<>'cancelled'")).rowCount,'Ersteinrichtung nach Beginn der K.-o.-Phase gesperrt.');

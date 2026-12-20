@@ -39,6 +39,7 @@ export async function migrate() {
     ALTER TABLE settings ADD COLUMN IF NOT EXISTS knockout_size int;
     ALTER TABLE settings ADD COLUMN IF NOT EXISTS onboarding_done boolean NOT NULL DEFAULT false;
     ALTER TABLE settings ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 1;
+    ALTER TABLE settings ADD COLUMN IF NOT EXISTS demo_enabled boolean NOT NULL DEFAULT false;
 
     CREATE TABLE IF NOT EXISTS teams(
       id serial PRIMARY KEY,name varchar(100) NOT NULL,logo text,group_name varchar(40),
@@ -67,6 +68,7 @@ export async function migrate() {
     ALTER TABLE games ADD COLUMN IF NOT EXISTS winner_team_id int REFERENCES teams(id) ON DELETE SET NULL;
     ALTER TABLE games ADD COLUMN IF NOT EXISTS is_demo boolean NOT NULL DEFAULT false;
     ALTER TABLE games ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 1;
+    UPDATE settings SET demo_enabled=true WHERE id=1 AND NOT demo_enabled AND EXISTS(SELECT 1 FROM teams WHERE is_demo);
 
     CREATE TABLE IF NOT EXISTS sponsors(
       id serial PRIMARY KEY,name varchar(120) NOT NULL,logo text,url text,sort_order int NOT NULL DEFAULT 0,created_at timestamptz NOT NULL DEFAULT now()
