@@ -19,22 +19,22 @@ export async function syncGames(c=db) {
   await c.query("INSERT INTO match_roster(match_id,side,team_id) VALUES($1,'A',$2),($1,'B',$3)",[m.id,g.home_team_id,g.away_team_id]);
  }
 }
-export async function actor(id,c=db){return one(c,"SELECT * FROM staff WHERE telegram_id=$1 AND role<>'revoked'",[String(id)]);}
+export async function actor(id,c=db){return one(c,"SELECT s.*,p.name person_name FROM staff s LEFT JOIN people p ON p.id=s.person_id WHERE s.telegram_id=$1 AND s.role<>'revoked'",[String(id)]);}
 export async function getMatch(id,c=db){
  const m=await one(c,`SELECT m.*,(SELECT profile FROM turbo_days WHERE session_id=m.session_id) AS profile,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,
- h.display_name helper_name FROM match_ops m LEFT JOIN fields f ON f.id=m.field_id LEFT JOIN turbo_sessions s ON s.id=m.session_id
- LEFT JOIN games g ON g.id=m.game_id LEFT JOIN staff h ON h.telegram_id=m.helper_id WHERE m.id=$1`,[id]);
+ coalesce(hp.name,h.display_name) helper_name FROM match_ops m LEFT JOIN fields f ON f.id=m.field_id LEFT JOIN turbo_sessions s ON s.id=m.session_id
+ LEFT JOIN games g ON g.id=m.game_id LEFT JOIN staff h ON h.telegram_id=m.helper_id LEFT JOIN people hp ON hp.id=h.person_id WHERE m.id=$1`,[id]);
  requireThat(m,'Spiel nicht gefunden.');
- m.roster=(await c.query(`SELECT r.*,coalesce(st.display_name,p.name,t.name,r.guest_name) name FROM match_roster r LEFT JOIN people p ON p.id=r.person_id LEFT JOIN teams t ON t.id=r.team_id LEFT JOIN staff st ON st.person_id=p.id AND st.role<>'revoked' AND st.telegram_known WHERE r.match_id=$1 ORDER BY side,r.id`,[id])).rows;
+ m.roster=(await c.query(`SELECT r.*,coalesce(p.name,t.name,r.guest_name) name FROM match_roster r LEFT JOIN people p ON p.id=r.person_id LEFT JOIN teams t ON t.id=r.team_id WHERE r.match_id=$1 ORDER BY side,r.id`,[id])).rows;
  return m;
 }
 export async function listMatches(){
  await syncGames();
- const matches=(await db.query(`SELECT m.*,(SELECT profile FROM turbo_days WHERE session_id=m.session_id) AS profile,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,h.display_name helper_name
+ const matches=(await db.query(`SELECT m.*,(SELECT profile FROM turbo_days WHERE session_id=m.session_id) AS profile,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,coalesce(hp.name,h.display_name) helper_name
   FROM match_ops m LEFT JOIN fields f ON f.id=m.field_id LEFT JOIN turbo_sessions s ON s.id=m.session_id
-  LEFT JOIN games g ON g.id=m.game_id LEFT JOIN staff h ON h.telegram_id=m.helper_id
+  LEFT JOIN games g ON g.id=m.game_id LEFT JOIN staff h ON h.telegram_id=m.helper_id LEFT JOIN people hp ON hp.id=h.person_id
   ORDER BY CASE m.status WHEN 'pending' THEN 0 WHEN 'correction' THEN 1 WHEN 'live' THEN 2 WHEN 'paused' THEN 3 WHEN 'assigned' THEN 4 WHEN 'planned' THEN 5 ELSE 6 END,m.id DESC`)).rows;
- const roster=(await db.query(`SELECT r.*,coalesce(st.display_name,p.name,t.name,r.guest_name) name FROM match_roster r LEFT JOIN people p ON p.id=r.person_id LEFT JOIN teams t ON t.id=r.team_id LEFT JOIN staff st ON st.person_id=p.id AND st.role<>'revoked' AND st.telegram_known ORDER BY r.side,r.id`)).rows;
+ const roster=(await db.query(`SELECT r.*,coalesce(p.name,t.name,r.guest_name) name FROM match_roster r LEFT JOIN people p ON p.id=r.person_id LEFT JOIN teams t ON t.id=r.team_id ORDER BY r.side,r.id`)).rows;
  const byMatch=new Map();for(const row of roster){if(!byMatch.has(row.match_id))byMatch.set(row.match_id,[]);byMatch.get(row.match_id).push(row);}
  return matches.map(m=>({...m,roster:byMatch.get(m.id)||[]}));
 }

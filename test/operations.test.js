@@ -202,9 +202,9 @@ test('Telegram wizard creates a round-local guest using names and buttons',async
  await controller.onCallback(q('turbo:'+f.session.id+':manual'));await click('Alice');await click('Auswahl übernehmen');
  await click('Bob');await click('Auswahl übernehmen');
  await controller.onMessage({message_id:44,from:{id:2},chat:{id:2,type:'private'},text:'Gast nur jetzt'});
- await click('Überspringen');await click('Überspringen');await click('Helfer');
+ await click('Überspringen');await click('Überspringen');await click('Alice');
  assert.match(messages.at(-1).text,/Alice/);assert.match(messages.at(-1).text,/Bob/);await click('Speichern');
- const newest=(await db.query('SELECT id FROM match_ops ORDER BY id DESC LIMIT 1')).rows[0];const m=await getMatch(newest.id);assert.equal(m.status,'planned');assert.equal(m.roster.filter(r=>r.guest_name).length,1);assert.equal(m.roster.find(r=>r.guest_name).guest_name,'Gast nur jetzt');
+ const newest=(await db.query('SELECT id FROM match_ops ORDER BY id DESC LIMIT 1')).rows[0];const m=await getMatch(newest.id);assert.equal(m.status,'planned');assert.equal(m.roster.filter(r=>r.guest_name).length,1);assert.equal(m.roster.find(r=>r.guest_name).guest_name,'Gast nur jetzt');assert.equal(String(m.coordinator_id),'3');
 });
 
 test('mode switches are admin-only, persist and refuse occupied fields',async()=>{
@@ -416,10 +416,10 @@ test('group binding is explicit, limited to leads and requires opt-in before app
  await groupMessage(bot,m('/updates aus',1));sent.length=0;await publishGroups(bot,'Kein Update');assert.equal(sent.length,0);assert.deepEqual(await groupMessage(bot,m('/ftb_trennen',1)),{groupUnbound:true});assert.equal(Number((await db.query('SELECT count(*) FROM telegram_groups')).rows[0].count),0);
  const expired=await inviteGroup(1,key());await db.query("UPDATE group_invites SET expires_at=now()-interval '1 second'");await assert.rejects(()=>groupMessage(bot,m('/ftb_verbinden local '+expired)),/abgelaufen/);
 });
-test('group controller rejects administration and foreign bot mentions while Telegram names replace numeric labels',async()=>{
+test('group controller rejects administration and foreign bot mentions while linked players retain their names',async()=>{
  const sent=[],controller=createBotController({sendMessage:async(chat,text,options)=>{sent.push({text,options});return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}},{username:'FtbTestBot'});
  await controller.onMessage({message_id:1,chat:{id:-22,type:'group'},from:{id:1},text:'/seite'});await controller.onMessage({message_id:2,chat:{id:-22,type:'group'},from:{id:1},text:'/ftb_verbinden@OtherBot invalid'});assert.equal(sent.length,0);
- const f=await fixture();await controller.onMessage({message_id:3,chat:{id:3,type:'private'},from:{id:3,username:'MaxVerein',first_name:'Max'},text:'/start'});assert.equal((await actor(3)).display_name,'@MaxVerein');assert.match(sent.at(-1).text,/@MaxVerein/);assert.equal((await getMatch(f.game.id)).roster.find(r=>r.person_id===f.alice.id).name,'@MaxVerein');
+ const f=await fixture();await controller.onMessage({message_id:3,chat:{id:3,type:'private'},from:{id:3,username:'MaxVerein',first_name:'Max'},text:'/start'});assert.equal((await actor(3)).display_name,'@MaxVerein');assert.match(sent.at(-1).text,/Alice/);assert.doesNotMatch(sent.at(-1).text,/@MaxVerein/);assert.equal((await getMatch(f.game.id)).roster.find(r=>r.person_id===f.alice.id).name,'Alice');
  const privateCallbacks=()=>({id:key(),data:'manage',from:{id:1,first_name:'Max'},message:{chat:{id:1,type:'private'}}});await controller.onCallback(privateCallbacks());const buttons=sent.at(-1).options.reply_markup.inline_keyboard.flat().map(b=>b.text);assert.ok(buttons.includes('Gruppen & Updates'));
 });
 test('gateway routes group commands only after an acknowledged instance binding',async()=>{
@@ -642,4 +642,24 @@ test('Turbo roster list is available to members, skips duplicate names and valid
  await assert.rejects(()=>addPlayers(3,'Hugo',key()),/Berechtigung/);
  await db.query("UPDATE event_control SET mode='classic' WHERE id=1");
  await assert.rejects(()=>addPlayers(1,'Hugo',key()),/Turbo/);
+});
+
+test('Linked Telegram accounts never replace the player name in public matches, profiles, rankings or CSV',async()=>{
+ const {alice,game}=await fixture();
+ const {rememberTelegram}=await import('../src/groups.js');
+ await rememberTelegram({id:3,username:'PrivateAccount'});
+ assert.equal((await actor(3)).display_name,'@PrivateAccount');
+ assert.equal((await getMatch(game.id)).roster.find(r=>r.person_id===alice.id).name,'Alice');
+ await matchAction(1,game.id,'report',{side:'A'},key());await matchAction(1,game.id,'approve',{},key());
+ await rememberTelegram({id:3,username:'ChangedAccount'});
+ const stats=await turboStats(null,db,{year:'all'});
+ assert.equal(stats.rows.find(r=>r.id===alice.id).name,'Alice');
+ assert.match(statisticsCsv(stats),/Alice/);assert.doesNotMatch(statisticsCsv(stats),/PrivateAccount|ChangedAccount/);
+ const path=(await db.query('SELECT public_path FROM people WHERE id=$1',[alice.id])).rows[0].public_path;
+ await loginServer(async base=>{
+  for(const url of ['/personen','/personen/'+path,'/statistik?year=all','/spiele/'+game.id,'/api/live']){
+   const response=await fetch(base+url);assert.equal(response.status,200,url);
+   const html=await response.text();assert.match(html,/Alice/,url);assert.doesNotMatch(html,/PrivateAccount|ChangedAccount/,url);
+  }
+ });
 });

@@ -9,10 +9,10 @@ export function periodFilter(input={},timezone='Europe/Berlin'){
 }
 export async function turboStats(sessionId,c=db,filter={}){
  const annual=sessionId==null,control=(await c.query('SELECT * FROM event_control WHERE id=1')).rows[0];
- const session=annual?{id:null,name:'Turbo-Jahresrangliste',min_games:control.turbo_min_games,metrics:Object.keys(METRICS),tiebreakers:control.turbo_tiebreakers}:(await c.query('SELECT * FROM turbo_sessions WHERE id=$1',[sessionId])).rows[0];requireThat(session,'Turbo-Sitzung nicht gefunden.');
+ const session=annual?{id:null,name:'Jahresrangliste',min_games:control.turbo_min_games,metrics:Object.keys(METRICS),tiebreakers:control.turbo_tiebreakers}:(await c.query('SELECT * FROM turbo_sessions WHERE id=$1',[sessionId])).rows[0];requireThat(session,'Turbo-Sitzung nicht gefunden.');
  const period=periodFilter(filter,control.timezone),args=[],where=["m.session_id IS NOT NULL","m.status='finished'"];
  if(!annual){args.push(sessionId);where.push(`m.session_id=$${args.length}`);}if(period.year!=='all'){args.push(Number(period.year));where.push(`extract(year FROM m.played_on)=$${args.length}`);}if(period.day){args.push(period.day);where.push(`m.played_on=$${args.length}::date`);}
- const entries=(await c.query(`SELECT r.id,r.person_id,r.guest_name,r.side,m.id match_id,m.winning_side,coalesce(st.display_name,p.name) name,p.public_path FROM match_roster r JOIN match_ops m ON m.id=r.match_id LEFT JOIN people p ON p.id=r.person_id LEFT JOIN staff st ON st.person_id=p.id AND st.role<>'revoked' AND st.telegram_known WHERE ${where.join(' AND ')} ORDER BY m.id,r.id`,args)).rows;
+ const entries=(await c.query(`SELECT r.id,r.person_id,r.guest_name,r.side,m.id match_id,m.winning_side,p.name,p.public_path FROM match_roster r JOIN match_ops m ON m.id=r.match_id LEFT JOIN people p ON p.id=r.person_id WHERE ${where.join(' AND ')} ORDER BY m.id,r.id`,args)).rows;
  const events=(await c.query(`SELECT e.subject_id,e.metric,sum(e.amount)::float AS value FROM metric_events e JOIN match_ops m ON m.id=e.match_id WHERE ${where.join(' AND ')} AND e.undone_by IS NULL AND e.metric<>'round' GROUP BY e.subject_id,e.metric`,args)).rows;
  const values=new Map(events.map(e=>[`${e.subject_id}:${e.metric}`,e.value]));
  const persons=new Map(),guest={name:'Gäste gemeinsam',played:0,wins:0,losses:0,metrics:{},measured:{},is_guest:true};
