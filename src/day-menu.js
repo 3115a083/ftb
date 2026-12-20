@@ -4,10 +4,11 @@ import {
   levels,
   metricsFor,
   saveGame,
-  addPlayer,
+  addPlayers,
   inviteTeam,
   fixDay,
 } from "./matchday.js";
+import { parseTurboPlayers } from "./imports.js";
 import { METRICS, requireThat } from "./rules.js";
 import { db } from "./db.js";
 import { parseDate, displayDate } from "./dates.js";
@@ -70,12 +71,17 @@ export async function dayMenu({
   }
   if (action === "person")
     return ask(chat, id, {
-      title: "Mitspieler hinzufügen",
-      fields: [{ key: "name", label: "Name" }],
+      title: "Spieler hinzufügen",
+      fields: [{ key: "names", label: "Sende einen Namen oder eine Liste mit mehreren Namen.", hint: "Ein Name pro Zeile oder durch Kommas getrennt. Max\nAnna\nRobin", parse: value => {parseTurboPlayers(value);return value;} }],
+      summary: v => {
+        const rows=parseTurboPlayers(v.names);
+        return rows.length+" Namen\n"+rows.slice(0,20).map(r=>r.name).join("\n")+(rows.length>20?"\n… und "+(rows.length-20)+" weitere.":"")+"\nBereits vorhandene Namen werden übersprungen.";
+      },
+      saveLabel: "Spieler speichern",
       submit: async (v, k) => {
-        await addPlayer(id, v.name, k);
-        return send(chat, "Mitspieler gespeichert.", [
-          [button("Weitere Person", "day:person")],
+        const result = await addPlayers(id, v.names, k);
+        return send(chat, result.replayed ? "Liste wurde bereits gespeichert." : result.people+" Spieler hinzugefügt, "+result.skipped+" bereits vorhanden.", [
+          [button("Weitere Spieler hinzufügen", "day:person")],
           back(),
         ]);
       },

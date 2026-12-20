@@ -34,6 +34,14 @@ try{
  assert.equal(await page.locator('.brand').evaluate(el=>getComputedStyle(el).display),'flex','Stylesheet must load over LAN HTTP');
  const logoBox=await page.locator('.logo img').boundingBox();assert.ok(logoBox.width<=64&&logoBox.height<=64);
  assert.equal(await page.locator('.logo').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');assert.ok(await page.locator('.logo img').evaluate(el=>el.complete&&el.naturalWidth===1));
+ const verifyPalette=async theme=>{
+  const colors=await page.evaluate(()=>{const root=getComputedStyle(document.documentElement);return Object.fromEntries(['--bg','--surface','--soft','--ink','--muted','--line'].map(k=>[k,root.getPropertyValue(k).trim()]));});
+  for(const [name,value] of Object.entries(colors)){assert.match(value,/^#[0-9a-f]{6}$/i);assert.equal(value.slice(1,3),value.slice(3,5),name+' neutral '+theme);assert.equal(value.slice(3,5),value.slice(5,7),name+' neutral '+theme);}
+  assert.equal(colors['--bg'],theme==='dark'?'#101010':'#f5f5f5');
+  const {contrast}=await import('../src/colors.js');for(const fg of ['--ink','--muted'])for(const bg of ['--bg','--surface','--soft'])assert.ok(contrast(colors[fg],colors[bg])>=4.5,fg+' contrast '+bg);
+ };
+ await page.emulateMedia({colorScheme:'dark'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await verifyPalette('dark');
+ await page.emulateMedia({colorScheme:'light'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await verifyPalette('light');
  await page.getByRole('link',{name:'Statistik',exact:true}).click();
  await page.goto(base+'/statistik?s='+session.id);await page.getByRole('heading',{name:'Gäste gemeinsam'}).waitFor();
  assert.equal(await page.locator('tbody tr').count(),2);assert.ok(await page.getByText('Alex <Beispiel>',{exact:true}).count());
@@ -50,6 +58,16 @@ try{
  await page.goto(base+'/statistik?year=2025');assert.match(await page.locator('tbody').innerText(),/Noch keine freigegebenen/);await page.goto(base+'/statistik');assert.equal(await page.locator('tbody tr').count(),2);
  await page.goto(base+'/?display=1');await page.locator('body.stadium #live-fields').waitFor({state:'attached'});assert.equal(await page.locator('nav').isVisible(),false);await page.getByRole('link',{name:'Zurück',exact:true}).first().click();await page.locator('nav').waitFor({state:'attached'});
  const {configureSite}=await import('../src/site-control.js');await configureSite(1,{password:'Browser test password!',methods:['password']},'smoke-site');await page.goto(base+'/statistik');await page.waitForURL(url=>url.pathname==='/login');await page.getByLabel('Seitenpasswort',{exact:true}).fill('Browser test password!');await page.getByLabel('30 Tage angemeldet bleiben').check();const [loginResponse]=await Promise.all([page.waitForResponse(r=>r.url()===base+'/login'&&r.request().method()==='POST'),page.getByRole('button',{name:'Anmelden',exact:true}).click()]);if(loginResponse.status()!==303){const request=loginResponse.request(),fields=new URLSearchParams(request.postData()),headers=await request.allHeaders(),token=fields.get('csrf');console.log('Login guard diagnostics:',{origin:headers.origin,expected:base,tokenPresent:Boolean(token),tokenInSentCookie:(headers.cookie||'').includes('ftb-csrf='+token),contentType:headers['content-type']});assert.fail('Login response '+loginResponse.status()+': '+(await loginResponse.text()).slice(0,400));}await page.waitForURL(base+'/statistik');const sessionCookie=(await page.context().cookies()).find(c=>c.name==='ftb-session');assert.ok(sessionCookie?.httpOnly);await configureSite(1,{minGames:2},'smoke-ranking-update');await page.reload();await page.getByRole('heading',{name:'Gäste gemeinsam'}).waitFor();
+ for(const width of [320,390,768,1440]){
+   await page.setViewportSize({width,height:844});
+   const toggle=await page.locator('#theme-toggle').boundingBox(),logout=await page.locator('header form[action="/logout"] button').boundingBox();
+   assert.ok(logout&&toggle&&logout.x>=toggle.x+toggle.width&&Math.abs(logout.y-toggle.y)<3&&logout.x+logout.width<=width,'Header actions must stay adjacent at '+width);
+   assert.equal(await page.locator('footer form[action="/logout"]').count(),0);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal overflow at '+width);
+ }
+ await page.setViewportSize({width:390,height:844});
+ await verifyPalette('dark');await page.screenshot({path:new URL('../test-artifacts/authenticated-mobile-dark.png',import.meta.url).pathname,fullPage:true});
+ await page.getByRole('button',{name:'Darstellung: Dunkel',exact:true}).click();await verifyPalette('light');await page.screenshot({path:new URL('../test-artifacts/authenticated-mobile-light.png',import.meta.url).pathname,fullPage:true});
  // A revoked live session must stop polling until the visitor signs in again.
  await page.goto(base+'/');await page.clock.install();let liveChecks=0;
  await page.route('**/api/live',route=>{liveChecks++;return route.fulfill({status:401,body:'Unauthorized'});});

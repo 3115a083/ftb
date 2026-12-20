@@ -622,3 +622,24 @@ test('Integrated OAuth: DCR, Telegram consent, bound browser, PKCE, refresh and 
   await revokeMcp(1);assert.equal((await rpc(next.access_token)).status,401);
  } finally {await new Promise(r=>server.close(r));}
 });
+
+test('Turbo roster list is available to members, skips duplicate names and validates the whole list',async()=>{
+ const {addPlayers}=await import('../src/matchday.js');
+ await db.query("UPDATE event_control SET mode='turbo' WHERE id=1");
+ let msg,seq=0;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return {message_id:++seq};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
+ const from={id:3},chat={id:3,type:'private'};
+ const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>x.text===label);assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
+ await ctl.home(3,3);await click('Spieler hinzufügen');
+ await ctl.onMessage({from,chat,message_id:99,text:'Max\nAnna, Robin\nmax'});
+ assert.match(msg.text,/4 Namen/);
+ assert.equal((await db.query('SELECT count(*)::int n FROM people')).rows[0].n,0);
+ await click('Spieler speichern');assert.match(msg.text,/3 Spieler hinzugefügt, 1 bereits vorhanden/);
+ assert.deepEqual((await db.query('SELECT name FROM people ORDER BY id')).rows.map(p=>p.name),['Max','Anna','Robin']);
+ const again=await addPlayers(3,'Anna, Robin',key());assert.equal(again.people,0);
+ await assert.rejects(()=>addPlayers(3,'Gültig\n'+'X'.repeat(101),key()),/gültigen Namen/);
+ assert.equal((await db.query('SELECT count(*)::int n FROM people')).rows[0].n,3);
+ await db.query("UPDATE staff SET role='revoked' WHERE telegram_id=3");
+ await assert.rejects(()=>addPlayers(3,'Hugo',key()),/Berechtigung/);
+ await db.query("UPDATE event_control SET mode='classic' WHERE id=1");
+ await assert.rejects(()=>addPlayers(1,'Hugo',key()),/Turbo/);
+});

@@ -34,9 +34,9 @@ docker compose -f compose.deploy.yaml ps
 ```
 
 - [Turnier](http://localhost:3080/) startet öffentlich. [Turbo](http://localhost:3081/) startet mit Telegram-Anmeldung. TURBO_PRIVATE=0 deaktiviert diesen Standard nur bei Ersteinrichtung. Spätere Änderungen über Zugänge & Einstellungen im Bot. Der Standort der Website und die Zeitzone des Spieltags müssen stimmen.
-- Im privaten Chat /instanzen senden, Turbo wählen, zwei Personen anlegen. Mit Team einladen einen widerrufbaren Link für 24 Stunden erstellen. Behandelt ihn wie einen Zugangsschlüssel. Mitglieder können selbst Spiele eintragen.
+- Im privaten Chat /instanzen senden, Turbo wählen und über Spieler hinzufügen einen oder mehrere Namen in einer Nachricht senden (pro Zeile oder durch Kommas getrennt). Vorschau prüfen und Spieler speichern wählen. Vorhandene Namen werden unabhängig von Groß- und Kleinschreibung übersprungen. Mit Team einladen einen widerrufbaren Link für 24 Stunden erstellen. Behandelt ihn wie einen Zugangsschlüssel. Mitglieder können selbst Spiele eintragen.
 - Jetzt spielen oder Spiel nachtragen öffnen. Der erste gespeicherte Eintrag legt die Erfassung pro Kalenderdatum fest. Einfach speichert das Ergebnis. Standard ergänzt Treffer, verteilte und erhaltene Strafbiere sowie Runden bis leer. Erweitert ergänzt Fehlwürfe und Trefferquote. Fehlende Angaben bleiben unbekannt.
-- Zum Testen drei verschiedene Daten nutzen, eine Revanche eintragen, einen Sieger korrigieren. In /statistik nach Jahr und Spieltag prüfen. Ein Gast darf die persönliche Rangliste nicht verändern. Im Turnier bleiben Ergebnisfreigaben getrennt. Die Stadionansicht öffnet über /?display=1.
+- Zum Testen drei verschiedene Daten nutzen, eine Revanche eintragen, einen Sieger korrigieren. In /statistik nach Jahr und Spieltag prüfen. Ein Gast darf die persönliche Rangliste nicht verändern. Im Turnier bleiben Ergebnisfreigaben getrennt. Die Stadionansicht öffnet über /?display=1. Die Website bietet neutrale helle und dunkle Oberflächen samt Systemmodus. Nach der Anmeldung steht Abmelden direkt rechts neben der Darstellungswahl im Kopfbereich.
 - Nach Neustart Daten und Rollen erneut prüfen. Ein grüner Webcheck allein bestätigt keinen Telegram-Dialog.
 
 ## Pangolin

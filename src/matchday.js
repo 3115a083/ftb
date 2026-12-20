@@ -3,6 +3,7 @@ import { db } from "./db.js";
 import { transact } from "./transactions.js";
 import { requireThat, cleanName } from "./rules.js";
 import { parseDate, displayDate } from "./dates.js";
+import { parseTurboPlayers, importEntries } from "./imports.js";
 import { assignPath } from "./catalog.js";
 import { getMatch, checkTeams } from "./operations.js";
 export const levels = {
@@ -84,6 +85,12 @@ export async function addPlayer(id, name, key) {
     ).rows[0];
     await assignPath(c, "person", p.id);
     return p;
+  });
+}
+export async function addPlayers(id, text, key) {
+  return transact(id, "turbo_players", key, async (c) => {
+    await today(c);
+    return importEntries(c, "people", parseTurboPlayers(text), {globalPeople:true});
   });
 }
 export async function recordGame(c, id, v) {
