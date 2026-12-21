@@ -1,4 +1,5 @@
 import {importMenu} from './history.js';
+import {matchPins,pinActive} from './match-pins.js';
 import {buttonLabel,messageLabel} from './bot-labels.js';
 import {imageBytes} from './media.js';
 import {dayMenu} from './day-menu.js';
@@ -13,7 +14,7 @@ import { confirmWebLogin } from './site-auth.js';
 import TelegramBot from 'node-telegram-bot-api';
 import { randomBytes } from 'node:crypto';
 import { db } from './db.js';
-import { actor, listMatches, getMatch, matchAction, setup, createTurbo, closeField, suggestions, metricAction, metricValues, repairPreview, repairResult } from './operations.js';
+import { actor, listMatches, getMatch, matchAction, setup, createTurbo, closeField, suggestions, metricAction, metricValues, repairPreview, repairResult, isInMatch, canCancelMatch, canRecoverMatch, RECOVERY_DAYS } from './operations.js';
 import { approveAdmission, rejectAdmission, changeRole, requestAdmission, setEventPassword } from './auth.js';
 import { LEADS, LABELS, BUSY, METRICS, requireThat, cleanName } from './rules.js';
 import { savePage, telegramToHtml } from './page-settings.js';
@@ -33,13 +34,13 @@ const pagination=(prefix,page,total)=>[...(page>0?[[button('Vorherige',prefix+':
 const clipped=s=>String(s).length>45?String(s).slice(0,42)+'...':String(s);
 const privateMessage=m=>m?.chat?.type==='private'&&m.from?.id;
 const groupChat=chat=>String(chat).startsWith('-');
-const groupAction=data=>/^(?:home|abort|overview|annual|list:(?:mine|active|pending|planned|finished|all):\d+|match:\d+|subject:\d+:\d+|metric:.*|winner:\d+|report(?:_preview)?:.*|approve:.*|do:(?:start|pause|resume):.*|problem:\d+|fields|(?:field|field_confirm|field_do|suggest|assign|move|pickhelper|helper|assign_check|assign_do|move_do|more|lock|coordinator|cancel|correct|return|classic_guests):.*|form:.*|day:(?:live|past|history|detail:\d+|play:.*|again:\d+|correct:\d+))$/.test(data);
+const groupAction=data=>/^(?:home|abort|noop|overview|annual|list:(?:mine|active|pending|planned|finished|cancelled|all):\d+|match:\d+|subject:\d+:\d+|zeros:\d+:\d+|metric:.*|winner:\d+|report(?:_preview)?:.*|approve:.*|do:(?:start|pause|resume):.*|problem:\d+|fields|(?:field|field_confirm|field_do|suggest|assign|move|pickhelper|helper|assign_check|assign_do|move_do|more|lock|coordinator|cancel|recover|correct|return|classic_guests):.*|form:.*|day:(?:live|past|history|detail:\d+|play:.*|again:\d+|correct:\d+))$/.test(data);
 const draftKey=(id,chat=id)=>groupChat(chat)?String(chat)+':'+id:String(id);
 
 // All callbacks and form submissions re-check authorization against the database.
 // Drafts expire and cannot be saved using a button from an older dialog.
 export function createBotController(bot,{username}={}){
- const drafts=new Map(),queues=new Map(),pending=new Map(),outputs=new Map();
+ const drafts=new Map(),queues=new Map(),pending=new Map(),outputs=new Map(),pins=matchPins(bot);
  const send=(chat,text,rows=[])=>{
   if(groupChat(chat))return telegramHeading(messageLabel(text)).then(body=>bot.sendMessage(chat,body,kb(rows.map(row=>row.filter(b=>groupAction(b.callback_data))).filter(row=>row.length))));
   const chatKey=String(chat),previous=outputs.get(chatKey)||Promise.resolve();
@@ -60,11 +61,13 @@ export function createBotController(bot,{username}={}){
  async function home(chat,id){
   const a=await actor(id);
   if(!a)return send(chat,'FTB: Melde dich mit dem Veranstaltungspasswort an. Die Turnierleitung muss deinen Zugang anschließend freigeben.',[[button('Als Helfer anmelden','join')]]);
-  const config=await siteConfig(),matches=(await listMatches()).filter(m=>config.mode==='turbo'?m.session_id:m.game_id),own=matches.filter(m=>String(m.helper_id)===String(id)||m.roster.some(r=>r.person_id&&r.person_id===a.person_id));
+  const config=await siteConfig(),matches=(await listMatches()).filter(m=>config.mode==='turbo'?m.session_id:m.game_id),own=matches.filter(m=>isInMatch(a,m));
+  const shortcuts=own.filter(pinActive).map(m=>[button('📌 '+clipped(title(m)),`match:${m.id}`)]);
+  await pins.refresh(own,id).catch(()=>{});
   if(groupChat(chat)){
    const pending=matches.filter(m=>m.status==='pending').length;
    const rows=[...(config.mode==='turbo'?[[button('▶ Jetzt spielen','day:live'),button('📝 Spiel nachtragen','day:past')],[button('Spieltage','day:history'),button('Jahresrangliste','annual')]]:[]),[button('Meine Spiele','list:mine:0'),button('Spielbetrieb','list:active:0')],[button('Spielplan','list:all:0'),...(config.mode==='classic'&&LEADS.includes(a.role)?[button('Spielfelder','fields')]:[])],...(LEADS.includes(a.role)&&pending?[[button('Freigaben ('+pending+')','list:pending:0')]]:[])];
-   return send(chat,'🎮 Spielsteuerung · '+(a.person_name||a.display_name)+'\nJeder Klick prüft die eigene Rolle. Einstellungen und Einladungen im privaten Bot.',rows);
+   return send(chat,'🎮 Spielsteuerung · '+(a.person_name||a.display_name)+'\nJeder Klick prüft die eigene Rolle. Einstellungen und Einladungen im privaten Bot.',[...shortcuts,...rows]);
   }
   const rows=[];
   let text=`FTB · ${config.mode==='turbo'?'Turbo':'Teamturnier'} · ${a.person_name||a.display_name}\nRolle: ${{admin:'Administration',lead:'Turnierleitung',helper:'Helfer'}[a.role]}\n${own.filter(m=>BUSY.includes(m.status)).length} eigene aktive Begegnungen`;
@@ -81,7 +84,7 @@ export function createBotController(bot,{username}={}){
     if(count){text+=`\n${count} Ergebnisfreigaben offen`;rows.unshift([button(`Freigaben (${count})`,'list:pending:0')]);}
     rows.push([button('Zugänge & Einstellungen','manage'),button('Hilfe','help')]);
   }else rows.push([button('Hilfe','help')]);
-  return send(chat,text,rows);
+  return send(chat,text,[...shortcuts,...rows]);
  }
  async function ask(chat,id,spec){
   const a=await actor(id);if(spec.role==='lead')lead(a);else if(spec.role==='admin')requireThat(a?.role==='admin','Nur Administratoren.');
@@ -150,48 +153,60 @@ export function createBotController(bot,{username}={}){
  }
  async function showList(chat,id,filter='active',page=0){
   const a=await actor(id);requireThat(a,'Keine Berechtigung.');const config=await siteConfig(),all=(await listMatches()).filter(m=>filter==='other'?(config.mode==='turbo'?m.game_id:m.session_id):config.mode==='turbo'?m.session_id:m.game_id);
-  const matches=all.filter(m=>filter==='mine'?(String(m.helper_id)===String(id)||m.roster.some(r=>r.person_id&&r.person_id===a.person_id)):['active','other'].includes(filter)?BUSY.includes(m.status):filter==='pending'?m.status==='pending':filter==='planned'?m.status==='planned':filter==='finished'?['finished','cancelled'].includes(m.status):true);
+  const matches=all.filter(m=>filter==='mine'?isInMatch(a,m):['active','other'].includes(filter)?BUSY.includes(m.status):filter==='pending'?m.status==='pending':filter==='planned'?m.status==='planned':filter==='finished'?m.status==='finished':filter==='cancelled'?m.status==='cancelled':true);
   const offset=page*8,rows=matches.slice(offset,offset+8).map(m=>[button(`${LABELS[m.status]} · ${clipped(title(m))}`,`match:${m.id}`)]);
   if(page>0)rows.push([button('Vorherige',`list:${filter}:${page-1}`)]);if(offset+8<matches.length)rows.push([button('Weitere',`list:${filter}:${page+1}`)]);
-  rows.push([button('Meine','list:mine:0'),button('Laufend','list:active:0')],[button('Offen','list:planned:0'),button('Abgeschlossen','list:finished:0')],back());
-  return send(chat,`${{mine:'Meine Spiele',active:'Spielbetrieb',pending:'Ergebnisfreigaben',planned:'Noch nicht zugewiesen',finished:'Abgeschlossene Spiele'}[filter]||'Spielplan'}\n${matches.length} Begegnungen`,rows);
+  rows.push([button('Meine','list:mine:0'),button('Laufend','list:active:0')],[button('Offen','list:planned:0'),button('Abgeschlossen','list:finished:0')],[button('Abgebrochen','list:cancelled:0')],back());
+  return send(chat,`${{mine:'Meine Spiele',active:'Spielbetrieb',pending:'Ergebnisfreigaben',planned:'Noch nicht zugewiesen',finished:'Abgeschlossene Spiele',cancelled:'Abgebrochene Spiele'}[filter]||'Spielplan'}\n${matches.length} Begegnungen`,rows);
  }
  async function showMatch(chat,id,matchId,subjectId=null,messageId=null){
   const a=await actor(id);requireThat(a,'Keine Berechtigung.');const m=await getMatch(matchId),isLead=LEADS.includes(a.role),controller=!!m.profile||isLead||String(m.helper_id)===String(id),participant=m.session_id&&m.roster.some(r=>r.person_id&&r.person_id===a.person_id);
   const values=await metricValues(m.id),config=(await db.query(m.session_id?'SELECT metrics FROM turbo_sessions WHERE id=$1':'SELECT metrics FROM event_control WHERE id=$1',[m.session_id||1])).rows[0];
-  let text=`${title(m)}\n${m.field_name||'Kein Feld'} · ${LABELS[m.status]}\nBetreuung: ${m.helper_name||'Noch nicht zugewiesen'}\nRunde ${m.current_round}`;
-  if(m.session_id){const sizeA=m.roster.filter(r=>r.side==='A').length,sizeB=m.roster.filter(r=>r.side==='B').length;text+=`\nBesetzung: ${sizeA} gegen ${sizeB}${sizeA!==sizeB?' · Unterschiedliche Seitengrößen, vor dem Start prüfen.':''}\nSpieltag: ${String(m.played_on).slice(0,10)}`;}
+  if(!messageId)await pins.reconcile(m.id).catch(()=>{});
+  const scoring=m.profile!=='simple'&&['live','correction'].includes(m.status);
+  const subjects=scoring?m.roster.filter(r=>m.profile||isLead||(String(m.helper_id)===String(id)&&!participant)||(m.session_id&&r.person_id&&r.person_id===a.person_id)||(r.guest_name&&String(m.coordinator_id)===String(id))):[];
+  const selected=subjects.find(x=>x.id===Number(subjectId));
+  const active=['live','paused','correction'].includes(m.status);
+  let text=`${m.profile?displayDate(m.played_on)+' · '+levels[m.profile]:(m.field_name||'Kein Feld')} · ${LABELS[m.status]}\n${title(m)}\nRunde ${m.current_round}`;
+  if(!m.profile)text+='\nBetreuung: '+(m.helper_name||'Noch nicht zugewiesen');
+  if(m.winning_side&&m.status!=='cancelled')text+='\nSieger: '+sideName(m,m.winning_side);
   if(m.reason)text+='\nHinweis: '+m.reason;
-  if(m.winning_side)text+='\n'+(m.status==='finished'?'Freigegebener':'Gemeldeter')+' Gewinner: '+sideName(m,m.winning_side);
-  for(const r of m.roster){text+='\n\n'+r.name+(r.guest_name?' (Gast, nur diese Begegnung)':'');for(const k of config.metrics){const v=values.find(x=>x.subject_id===r.id&&x.metric===k)?.total;text+=`\n${METRICS[k].label}: ${v??'Nicht erfasst'}`;}}
+  if(m.status==='cancelled'&&m.cancelled_at)text+='\nAbgebrochen: '+displayDate(String(new Date(m.cancelled_at).toISOString()).slice(0,10))+' · Wiederherstellung innerhalb '+RECOVERY_DAYS+' Tagen.';
+  if(selected){text+='\n\n'+selected.name+'\n'+config.metrics.map(k=>METRICS[k].label+': '+(values.find(v=>v.subject_id===selected.id&&v.metric===k)?.total??'–')).join(' · ');}
+  else if(!active&&m.status!=='cancelled')for(const r of m.roster){const vals=values.filter(x=>x.subject_id===r.id);if(vals.length)text+='\n'+r.name+': '+vals.map(x=>METRICS[x.metric].label+' '+x.total).join(', ');}
   const rows=[];
-  if(m.profile){
-   text=displayDate(m.played_on)+' · '+levels[m.profile]+' · '+LABELS[m.status]+'\n'+title(m)+(m.winning_side?'\nSieger: '+sideName(m,m.winning_side):'');
-   for(const r of m.roster){const vals=values.filter(x=>x.subject_id===r.id);if(vals.length)text+='\n'+r.name+': '+vals.map(x=>METRICS[x.metric].label+' '+x.total).join(', ');}
-   if(m.status==='finished')rows.push([button(m.recorded_later?'Weitere Runde':'Revanche','day:again:'+m.id),button('Korrigieren','day:correct:'+m.id)]);
+  const sides=['A','B'].map(side=>m.roster.filter(r=>r.side===side));
+  if(active||m.status==='assigned'){
+   rows.push([button('Gruppe A','noop'),button('Gruppe B','noop')]);
+   for(let i=0;i<Math.max(...sides.map(x=>x.length));i++)rows.push(sides.map(side=>{
+    const r=side[i];if(!r)return button('·','noop');
+    const allowed=subjects.some(x=>x.id===r.id);
+    return button((selected?.id===r.id?'✓ ':'')+r.name,allowed?`subject:${m.id}:${r.id}`:'noop');
+   }));
   }
+  if(selected){
+   const empty=config.metrics.includes('empty_round'),marked=values.some(v=>v.subject_id===selected.id&&v.metric==='empty_round');
+   rows.push([button('👤 '+selected.name,'noop'),...(empty?[button(marked?'Leer zurücknehmen':'Leer melden',`metric:${m.id}:${selected.id}:empty_round:${marked?'clear':'add'}`)]:[])]);
+   for(const k of config.metrics.filter(k=>k!=='empty_round'))rows.push([button(METRICS[k].label+' +1',`metric:${m.id}:${selected.id}:${k}:add`),button('-1',`metric:${m.id}:${selected.id}:${k}:minus`)]);
+   if(config.metrics.some(k=>k!=='empty_round'&&!values.some(v=>v.subject_id===selected.id&&v.metric===k)))rows.push([button('0 erfassen',`zeros:${m.id}:${selected.id}`)]);
+  }
+  if(scoring&&m.status==='live'&&(m.profile||isLead||String(m.coordinator_id)===String(id)||(String(m.helper_id)===String(id)&&!participant)))rows.push([button('Runde weiter',`metric:${m.id}:${selected?.id||0}:round:add`),...(m.current_round>1?[button('Runde zurück',`metric:${m.id}:${selected?.id||0}:round:minus`)]:[])]);
+  if(m.profile&&m.status==='finished')rows.push([button(m.recorded_later?'Weitere Runde':'Revanche','day:again:'+m.id),button('Korrigieren','day:correct:'+m.id)]);
   if(m.session_id&&isLead&&!m.profile)rows.push([button('Besetzung als Vorlage',`turbo_repeat:${m.id}`)]);
   if(m.game_id&&['planned','assigned'].includes(m.status)&&isLead)rows.push([button('Gäste für dieses Spiel',`classic_guests:${m.id}`)]);
   if(m.status==='planned'&&isLead)rows.push([button('Feld & Helfer zuweisen',`assign:${m.id}`)]);
-  if(m.status==='assigned'&&controller)rows.push([button('Spiel starten',`do:start:${m.id}:${m.version}`)]);
-  if(m.status==='live'&&controller)rows.push([button('Spiel pausieren',`do:pause:${m.id}:${m.version}`)]);
-  if(m.status==='paused'&&controller)rows.push([button('Spiel fortsetzen',`do:resume:${m.id}:${m.version}`)]);
-  if(['live','paused','correction'].includes(m.status)&&(controller||participant))rows.push([button('Gewinner melden',`winner:${m.id}`)]);
-  if(m.profile!=='simple'&&['live','correction'].includes(m.status)){
-   const subjects=m.roster.filter(r=>m.profile||isLead||(String(m.helper_id)===String(id)&&!participant)||(m.session_id&&r.person_id&&r.person_id===a.person_id)||(r.guest_name&&String(m.coordinator_id)===String(id)));
-   for(const r of subjects)rows.push([button(`Werte: ${r.name}`,`subject:${m.id}:${r.id}`)]);
-   const selected=subjects.find(x=>x.id===Number(subjectId));
-   if(selected){text+='\n\nSchnellaktionen für: '+selected.name;
-    for(const k of config.metrics)rows.push([button(k==='empty_round'?'Leer melden':METRICS[k].label+' +1',`metric:${m.id}:${selected.id}:${k}:add`),...(k==='empty_round'?[]:[button('0 erfassen',`metric:${m.id}:${selected.id}:${k}:zero`)])]);
-   }
-   if(m.status==='live'&&(m.profile||isLead||String(m.coordinator_id)===String(id)||(String(m.helper_id)===String(id)&&!participant)))rows.push([button('Runde weiter',`metric:${m.id}:0:round:add`)]);
-   if(subjects.length)rows.push([button('Letzte eigene Eingabe zurücknehmen',`metric:${m.id}:0:_:undo`)]);
-  }
+  const actions=[];
+  if(m.status==='assigned'&&controller)actions.push(button('Spiel starten',`do:start:${m.id}:${m.version}`));
+  if(m.status==='live'&&controller)actions.push(button('Pausieren',`do:pause:${m.id}:${m.version}`));
+  if(m.status==='paused'&&controller)actions.push(button('Fortsetzen',`do:resume:${m.id}:${m.version}`));
+  if(!['finished','cancelled'].includes(m.status)&&canCancelMatch(a,m))actions.push(button('Spiel abbrechen',`cancel:${m.id}`));
+  if(actions.length)rows.push(actions);
+  if(active&&(controller||participant))rows.push([button('Problem melden',`problem:${m.id}`),button('Gewinner melden',`winner:${m.id}`)]);
   if(m.status==='pending'&&isLead)rows.push([button('Ergebnis freigeben',`approve:${m.id}:${m.version}`)],[button('Gewinner korrigieren',`correct:${m.id}`),button('Zurückgeben',`return:${m.id}:${m.version}`)]);
   if(m.status==='finished'&&isLead&&!m.profile)rows.push([button('Ergebnis reparieren',`repair:${m.id}`)]);
-  if(BUSY.includes(m.status)&&(controller||participant))rows.push([button('Problem melden',`problem:${m.id}`)]);
+  if(canRecoverMatch(a,m))rows.push([button('Spiel wiederherstellen',`recover:${m.id}`)]);
   if(!m.profile&&isLead&&BUSY.includes(m.status))rows.push([button('Weitere Aktionen',`more:${m.id}`)]);
-  rows.push(back('list:mine:0','Meine Spiele'),back());
+  rows.push(back());
   if(messageId&&bot.editMessageText){try{return await bot.editMessageText(await telegramHeading(messageLabel(text)),{chat_id:chat,message_id:messageId,...kb(groupChat(chat)?rows.map(r=>r.filter(b=>groupAction(b.callback_data))).filter(r=>r.length):rows)});}catch(e){if(String(e.response?.body?.description||'').includes('message is not modified'))return;}}
   return send(chat,text,rows);
  }
@@ -200,7 +215,7 @@ export function createBotController(bot,{username}={}){
  async function fields(chat,id){lead(await actor(id));const rows=(await db.query('SELECT * FROM fields ORDER BY id')).rows;return send(chat,'Spielfelder', [...rows.map(x=>[button(`${x.name} · ${x.closed?'geschlossen':'geöffnet'}`,`field:${x.id}`)]),[button('Feld hinzufügen','field_add')],back()]);}
  async function manage(chat,id){const a=await actor(id);lead(a);const config=await siteConfig();return send(chat,'Zugänge & Einstellungen',[[button('Website gestalten','page'),button(config.mode==='turbo'?'Sitzungen':'Turnier','tournament')],...(config.mode==='turbo'&&a.role==='admin'?[[button('Importentwürfe','imports')]]:[]),...(a.role==='admin'?[[button('Instanz & Website-Zugang','webconfig')]]:[]),[button('Beitrittsanfragen','admissions'),button('Personen & Rollen','staff')],[button('Teilnehmer & Teams','participants'),button('Spielfelder','fields')],[button('Gruppen & Updates','groupsettings')],[button('Veranstaltungspasswort','password')],[button('Änderungsverlauf','audit:0'),button('Testdaten','demo')],back()]);}
  async function tournament(chat,id){lead(await actor(id));if((await siteConfig()).mode==='turbo')return callback({id:'turbo-menu',from:{id},message:{chat:{id:chat,type:'private'}},data:'sessions'});return send(chat,'Turnier verwalten',[[button('Teams','teams'),button('Gruppen & Spielplan','groups')],[button('K.-o.-Phase','knockout'),button('Finalmodus','p:final_mode')],[button('Wertung & Metriken','classic_metrics')],[button('Turnier-PDF','export:tournament:0')],back('manage')]);}
- const finish=(chat,id,text='Gespeichert.')=>send(chat,text,[back()]);
+ const finish=async(chat,id,text='Gespeichert.')=>{await pins.refresh([]).catch(()=>{});return send(chat,text,[back()]);};
  const simple=(chat,id,title,fields,submit,extra={})=>ask(chat,id,{title,fields,role:'lead',submit:async(v,k)=>{await submit(v,k);return extra.completion?undefined:finish(chat,id);},...extra});
  const peopleChoices=async()=> (await db.query("SELECT p.id,p.name FROM people p WHERE p.active ORDER BY name,p.id")).rows.map(x=>({label:x.name,value:x.id}));
  const guestList=v=>v?String(v).split(',').map(x=>cleanName(x)).filter(Boolean):[];
@@ -231,8 +246,9 @@ export function createBotController(bot,{username}={}){
    if(!state?.control_enabled||!await actor(id)||!groupAction(q.data||'')){await bot.answerCallbackQuery(q.id,{text:'Keine Berechtigung oder nur im privaten Bot möglich.'}).catch(()=>{});return;}
    if((q.data||'').startsWith('form:')&&!draftFor(id,chat)){await bot.answerCallbackQuery(q.id,{text:'Dieser Dialog gehört einer anderen Person oder ist abgelaufen.'}).catch(()=>{});return;}
   }
-  await bot.answerCallbackQuery(q.id).catch(()=>{});
   const data=q.data||'';
+  if(data==='noop'){await bot.answerCallbackQuery(q.id).catch(()=>{});return;}
+  if(!data.startsWith('metric:'))await bot.answerCallbackQuery(q.id).catch(()=>{});
   if(data.startsWith('ml:')){await mcpConsent(data.slice(3),id,true);return send(chat,'MCP-Zugriff bestätigt. Kehre zum Browser zurück.');}
   if(data.startsWith('wl:')){await confirmWebLogin(data.slice(3),id,true);return send(chat,'Website-Anmeldung bestätigt. Kehre zum Browser zurück.');}
   requireThat(Buffer.byteLength(data)<=64,'Ungültige Aktion.');const p=data.split(':'),a=await actor(id);
@@ -249,14 +265,22 @@ export function createBotController(bot,{username}={}){
   if(p[0]==='day'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return dayMenu({chat,id,p,a,send,ask,button,back,username,key:'callback:'+q.id,peopleChoices,showMatch,guestList});}
   if(p[0]==='help')return send(chat,'Bedienung: /start öffnet die Übersicht. /spiele zeigt deine Begegnungen. /abbrechen verwirft einen Eingabedialog. Schnellaktionen zählen einzelne Werte. Erst Leitungsfreigaben veröffentlichen Ergebnisse. Gäste gelten nur für die jeweilige Turbo-Begegnung.',[back()]);
   if(p[0]==='list')return showList(chat,id,p[1],num(p[2]));
-  if(p[0]==='match')return showMatch(chat,id,num(p[1]));
+  if(p[0]==='match'||p[0]==='pinmatch')return showMatch(chat,id,num(p[1]));
   if(p[0]==='subject')return showMatch(chat,id,num(p[1]),num(p[2]),m.message_id);
   if(p[0]==='overview')return overview(chat,id);
   if(p[0]==='page')return page(chat,id);
   if(p[0]==='manage')return manage(chat,id);
   if(p[0]==='webconfig'||p[0]==='wc'||p[0]==='webusers'||p[0]==='webuser')return websiteSettings(chat,id,p,a);
   if(p[0]==='tournament')return tournament(chat,id);
-  if(p[0]==='metric'){await metricAction(id,num(p[1]),num(p[2]),p[3],p[4],'callback:'+q.id);return showMatch(chat,id,num(p[1]),num(p[2]),m.message_id);}
+  if(p[0]==='zeros'){
+   const mid=num(p[1]),sid=num(p[2]),x=await getMatch(mid),cfg=(await db.query(x.session_id?'SELECT metrics FROM turbo_sessions WHERE id=$1':'SELECT metrics FROM event_control WHERE id=$1',[x.session_id||1])).rows[0],values=await metricValues(mid);
+   return send(chat,'Welcher Wert wurde tatsächlich mit 0 erfasst?', [...cfg.metrics.filter(k=>k!=='empty_round'&&!values.some(v=>v.subject_id===sid&&v.metric===k)).map(k=>[button(METRICS[k].label+' = 0',`metric:${mid}:${sid}:${k}:zero`)]),[button('Zurück',`subject:${mid}:${sid}`)]]);
+  }
+  if(p[0]==='metric'){
+   try{await metricAction(id,num(p[1]),num(p[2]),p[3],p[4],'callback:'+q.id);}
+   catch(e){await bot.answerCallbackQuery(q.id,{text:e.code?'Aktion fehlgeschlagen.':String(e.message).slice(0,180)}).catch(()=>{});return;}
+   await bot.answerCallbackQuery(q.id).catch(()=>{});return showMatch(chat,id,num(p[1]),num(p[2]),m.message_id);
+  }
   if(p[0]==='winner'){
    const x=await getMatch(num(p[1]));return send(chat,'Gewinner auswählen:\n'+title(x),[[button(clipped(sideName(x,'A')),`report_preview:${x.id}:A:${x.version}`)],[button(clipped(sideName(x,'B')),`report_preview:${x.id}:B:${x.version}`)],back(`match:${x.id}`)]);
   }
@@ -275,15 +299,18 @@ export function createBotController(bot,{username}={}){
   }
   if(p[0]==='do'){
    const action=p[1],mid=num(p[2]),version=num(p[3]);
-   if(action==='pause'){await matchAction(id,mid,'pause',{version},'callback:'+q.id);await notify(`Spiel pausiert: ${title(await getMatch(mid))}`);return simple(chat,id,'Pausengrund ergänzen',[{key:'reason',label:'Grund',choices:['Feldproblem','Verletzung','Teamproblem','Sonstiges'].map(x=>({label:x,value:x}))}],(v,k)=>matchAction(id,mid,'problem',v,k),{role:null});}
+   if(action==='pause'){await matchAction(id,mid,'pause',{version,reason:'Pausiert'},'callback:'+q.id);return showMatch(chat,id,mid);}
    requireThat(['start','resume'].includes(action),'Ungültige Spielaktion.');await matchAction(id,mid,action,{version},'callback:'+q.id);await publishGroups(bot,(action==='start'?'▶ Spiel gestartet: ':'▶ Spiel fortgesetzt: ')+title(await getMatch(mid)));return showMatch(chat,id,mid);
   }
   if(p[0]==='problem')return simple(chat,id,'Problem melden',[{key:'reason',label:'Problem beschreiben',max:500}],async(v,k)=>{await matchAction(id,num(p[1]),'problem',v,k);await notify(`Problem bei ${title(await getMatch(num(p[1])))}:\n${v.reason}`);},{role:null});
   if(p[0]==='more'){
-   lead(a);const x=await getMatch(num(p[1]));return send(chat,'Weitere Aktionen: '+title(x),[[button('Feld wechseln',`move:${x.id}`),button('Helfer wechseln',`helper:${x.id}`)],[button('Fortsetzung sperren',`lock:${x.id}:${x.version}`)],[button('Rundenzähler festlegen',`coordinator:${x.id}`)],[button('Spiel absagen',`cancel:${x.id}`)],back(`match:${x.id}`)]);
+   lead(a);const x=await getMatch(num(p[1]));return send(chat,'Weitere Aktionen: '+title(x),[[button('Feld wechseln',`move:${x.id}`),button('Helfer wechseln',`helper:${x.id}`)],[button('Fortsetzung sperren',`lock:${x.id}:${x.version}`)],[button('Rundenzähler festlegen',`coordinator:${x.id}`)],back(`match:${x.id}`)]);
   }
   if(p[0]==='lock'){await matchAction(id,num(p[1]),'lock_resume',{version:num(p[2])},'callback:'+q.id);return showMatch(chat,id,num(p[1]));}
-  if(p[0]==='cancel')return simple(chat,id,'Spiel absagen',[{key:'reason',label:'Begründung'}],(v,k)=>matchAction(id,num(p[1]),'cancel',v,k));
+  if(p[0]==='cancel'||p[0]==='recover'){
+   const x=await getMatch(num(p[1])),recover=p[0]==='recover';requireThat(recover?canRecoverMatch(a,x):canCancelMatch(a,x),'Keine Berechtigung oder Wiederherstellungsfrist abgelaufen.');
+   return ask(chat,id,{role:null,title:recover?'Spiel wiederherstellen?':'Spiel wirklich abbrechen?',fields:[],cancelTo:'match:'+x.id,saveLabel:recover?'Wiederherstellen bestätigen':'Abbruch bestätigen',summary:()=>title(x)+'\n'+(recover?'Erfasste Werte bleiben erhalten. Ein zuvor laufendes Spiel wird pausiert wiederhergestellt.':'Das Spiel zählt nicht für die Statistik. Die Werte bleiben erhalten und das Spiel ist '+RECOVERY_DAYS+' Tage wiederherstellbar.'),submit:async(v,k)=>{await matchAction(id,x.id,recover?'recover':'cancel',{version:x.version},k);return showMatch(chat,id,x.id);}});
+  }
   if(p[0]==='repair'){
    lead(a);const preview=await repairPreview(num(p[1]));return simple(chat,id,'Ergebnisreparatur',[{key:'side',label:'Richtiger Gewinner',choices:['A','B'].map(s=>({label:sideName(preview.match,s),value:s}))},{key:'reason',label:'Begründung'}],(v,k)=>repairResult(id,preview.match.id,{...v,token:preview.token},k),{saveLabel:'Korrigieren und genannte Folgespiele annullieren',summary:async v=>`Neuer Gewinner: ${sideName(preview.match,v.side)}\nGrund: ${v.reason}\nBetroffene Folgespiele werden annulliert, ihre bisherigen Werte bleiben im Verlauf erhalten:\n${preview.affected.map(x=>`Spiel ${x.id}: ${x.home_name} gegen ${x.away_name} · ${x.round_label} · ${LABELS[x.status]}${x.winner_name?' · bisheriger Gewinner: '+x.winner_name:''}`).join('\n')||'Keine Folgespiele betroffen.'}\nGruppenänderung: K.-o.-Phase danach erneut planen.`});
   }
@@ -486,7 +513,7 @@ Nur bestätigen, wenn du diese Anmeldung selbst gestartet hast und der Code übe
   if(chat)return send(chat,'⚠️ '+(e.code?'Aktion fehlgeschlagen. Bitte aktuellen Stand öffnen.':String(e.message).slice(0,300)),[back()]).catch(()=>{});
  }}
  function enqueue(update,fn){const id=String(update.from?.id||'');if((pending.get(id)||0)>=10)return Promise.resolve();pending.set(id,(pending.get(id)||0)+1);const previous=queues.get(id)||Promise.resolve();const task=previous.catch(()=>{}).then(()=>safe(async ev=>{if(privateMessage({...ev.message,...ev,chat:ev.message?.chat||ev.chat,from:ev.from}))await rememberTelegram(ev.from);return fn(ev);},update));queues.set(id,task);void task.finally(()=>{pending.set(id,(pending.get(id)||1)-1);if(!pending.get(id))pending.delete(id);if(queues.get(id)===task)queues.delete(id);});return task;}
- return {onCallback:q=>enqueue(q,callback),onMessage:m=>enqueue(m,async update=>{const result=await message(update);if(privateMessage(update)&&Number.isSafeInteger(update.message_id)&&update.message_id>0)await bot.deleteMessage(update.chat.id,update.message_id).catch(()=>{});return result;}),home,drafts};
+ return {refreshPins:()=>pins.refresh(),onCallback:q=>enqueue(q,callback),onMessage:m=>enqueue(m,async update=>{const result=await message(update);if(privateMessage(update)&&Number.isSafeInteger(update.message_id)&&update.message_id>0)await bot.deleteMessage(update.chat.id,update.message_id).catch(()=>{});return result;}),home,drafts};
 }
 export async function startBot(){
  if(!process.env.TELEGRAM_BOT_TOKEN&&!process.env.BOT_GATEWAY_URL)return null;
@@ -495,5 +522,5 @@ export async function startBot(){
  let me;try{me=await bot.getMe();}catch{throw Error('Bot-Verbindung fehlgeschlagen. Token und Gateway prüfen.');}
  const controller=createBotController(bot,{username:me.username});
  if(!remote){bot.on('callback_query',controller.onCallback);bot.on('message',controller.onMessage);bot.on('polling_error',()=>console.error('Telegram-Verbindung fehlgeschlagen.'));await bot.setMyCommands([{command:'start',description:'Übersicht und offene Aufgaben'},{command:'spiele',description:'Meine Spiele'},{command:'turnier',description:'Turnier verwalten'},{command:'verwaltung',description:'Zugänge & Einstellungen'},{command:'abbrechen',description:'Dialog verwerfen'}]).catch(()=>{});await bot.startPolling();}
- return {bot,controller,username:me.username};
+ void controller.refreshPins().catch(()=>{});return {bot,controller,username:me.username};
 }

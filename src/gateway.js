@@ -1,12 +1,12 @@
 import {imageBytes} from './media.js';
 // One polling connection for all isolated instances. Instance credentials never reach browsers.
 import { pathToFileURL } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
 import express from 'express';
 import pg from 'pg';
 import TelegramBot from 'node-telegram-bot-api';
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const METHODS=new Set(['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe']);
+const METHODS=new Set(['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe','pinChatMessage','unpinChatMessage']);
 export function parseInstances(raw){
  let values;try{values=JSON.parse(raw||'[]');}catch{throw Error('GATEWAY_INSTANCES enthält ungültiges JSON.');}if(!Array.isArray(values)||!values.length||values.length>30)throw Error('1 bis 30 Instanzen konfigurieren.');
  const ids=new Set(),secrets=new Set(),groups=new Set();for(const x of values){if(!/^[a-z0-9-]{1,12}$/.test(x.id)||ids.has(x.id)||typeof x.name!=='string'||x.name.length>80||!x.name||typeof x.secret!=='string'||x.secret.length<32||secrets.has(x.secret))throw Error('Ungültige oder doppelte Instanzkennung/Zugangsdaten.');const u=new URL(x.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('Ungültige Instanzadresse.');x.url=u.origin;ids.add(x.id);secrets.add(x.secret);if(x.groupChatId){x.groupChatId=String(x.groupChatId);if(!/^-[1-9]\d{0,15}$/.test(x.groupChatId)||groups.has(x.groupChatId))throw Error('Ungültige oder doppelte Telegram-Gruppen-ID.');groups.add(x.groupChatId);}}
@@ -20,7 +20,10 @@ export async function createGateway({bot,pool,instances,request=fetch}){
  const app=express();app.disable('x-powered-by');app.use(express.json({limit:'12mb'}));
  async function keyboard(options,instance,chat){
   if(!options?.reply_markup?.inline_keyboard)return options;
-  const clone=structuredClone(options);for(const row of clone.reply_markup.inline_keyboard)for(const b of row)if(b.callback_data){const token=randomBytes(12).toString('hex');await pool.query("INSERT INTO gateway_callbacks(token,actor_id,instance_id,data,expires_at) VALUES($1,$2,$3,$4,now()+interval '24 hours')",[token,String(chat),instance.id,b.callback_data]);b.callback_data='g:'+token;}
+  const clone=structuredClone(options);for(const row of clone.reply_markup.inline_keyboard)for(const b of row)if(b.callback_data){
+   const pin=/^pinmatch:(\d+)$/.exec(b.callback_data);
+   if(pin&&!String(chat).startsWith('-')){const value=instance.id+':'+pin[1];b.callback_data='p:'+value+':'+createHmac('sha256',instance.secret).update(String(chat)+':'+value).digest('hex').slice(0,24);continue;}
+   const token=randomBytes(12).toString('hex');await pool.query("INSERT INTO gateway_callbacks(token,actor_id,instance_id,data,expires_at) VALUES($1,$2,$3,$4,now()+interval '24 hours')",[token,String(chat),instance.id,b.callback_data]);b.callback_data='g:'+token;}
   await pool.query('DELETE FROM gateway_callbacks WHERE expires_at<now()');return clone;
  }
  app.get('/healthz',(req,res)=>res.send('ok'));
@@ -41,6 +44,7 @@ export async function createGateway({bot,pool,instances,request=fetch}){
  async function handle(type,payload){
   const msg=type==='message'?payload:payload.message;const user=payload.from;if(!user?.id)return;
   if(['group','supergroup'].includes(msg?.chat?.type)){
+   if(type==='message'&&!/^\/(?:ftb_verbinden|ftb_trennen|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
    const chat=String(msg.chat.id),pinned=instances.find(x=>String(x.groupChatId||'')===chat);
    const current=pinned?.id||(await pool.query('SELECT instance_id FROM gateway_groups WHERE chat_id=$1',[chat])).rows[0]?.instance_id;
    if(type==='callback'){
@@ -65,6 +69,13 @@ export async function createGateway({bot,pool,instances,request=fetch}){
    }
    let instance;
    if(type==='callback'){
+    const pinned=/^p:([a-z0-9-]{1,12}):(\d{1,10}):([a-f0-9]{24})$/.exec(payload.data||'');
+    if(pinned){
+     const target=instances.find(x=>x.id===pinned[1]);const value=pinned[1]+':'+pinned[2];
+     const signature=target?createHmac('sha256',target.secret).update(String(user.id)+':'+value).digest('hex').slice(0,24):null;
+     if(!signature||!same(pinned[3],signature)||String(chat)!==String(user.id)){await bot.answerCallbackQuery(payload.id,{text:'Dieses Spiel ist nicht für dich angepinnt.'}).catch(()=>{});return;}
+     return forward(target,type,{...payload,data:'pinmatch:'+pinned[2]});
+    }
     const token=/^g:([a-f0-9]{24})$/.exec(payload.data||'')?.[1];const saved=token?(await pool.query('SELECT * FROM gateway_callbacks WHERE token=$1 AND actor_id=$2 AND expires_at>now()',[token,String(user.id)])).rows[0]:null;
     if(!saved){await bot.answerCallbackQuery(payload.id,{text:'Button abgelaufen. Bitte /instanzen öffnen.'}).catch(()=>{});return;}
     instance=instances.find(x=>x.id===saved.instance_id);payload={...payload,data:saved.data};

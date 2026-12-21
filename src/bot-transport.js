@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 export function remoteBot(){
  const root=process.env.BOT_GATEWAY_URL,id=process.env.INSTANCE_ID,secret=process.env.INSTANCE_SECRET;
  if(!root||!/^[a-z0-9-]{1,12}$/.test(id||'')||!secret||secret.length<32)throw Error('Gateway-Adresse, Instanzkennung und Instanzschlüssel erforderlich.');
- const methods=['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe'];
+ const methods=['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe','pinChatMessage','unpinChatMessage'];
  return Object.fromEntries(methods.map(method=>[method,async(...args)=>{const encoded=args.map(a=>Buffer.isBuffer(a)?{ftbBuffer:a.toString('base64')}:a);const r=await fetch(root+'/rpc/'+id,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+secret},body:JSON.stringify({method,args:encoded}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Object.assign(Error('Telegram-Aktion fehlgeschlagen.'),{code:'GATEWAY'});return (await r.json()).result;}]));
 }
 export function installBotTransport(app,controller){

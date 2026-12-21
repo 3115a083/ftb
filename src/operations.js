@@ -19,7 +19,7 @@ export async function syncGames(c=db) {
   await c.query("INSERT INTO match_roster(match_id,side,team_id) VALUES($1,'A',$2),($1,'B',$3)",[m.id,g.home_team_id,g.away_team_id]);
  }
 }
-export async function actor(id,c=db){return one(c,"SELECT s.*,p.name person_name FROM staff s LEFT JOIN people p ON p.id=s.person_id WHERE s.telegram_id=$1 AND s.role<>'revoked'",[String(id)]);}
+export async function actor(id,c=db){return one(c,"SELECT s.*,p.name person_name,p.team_id person_team_id FROM staff s LEFT JOIN people p ON p.id=s.person_id WHERE s.telegram_id=$1 AND s.role<>'revoked'",[String(id)]);}
 export async function getMatch(id,c=db){
  const m=await one(c,`SELECT m.*,(SELECT profile FROM turbo_days WHERE session_id=m.session_id) AS profile,f.name field_name,f.closed field_closed,s.name session_name,g.round_label,g.group_name,g.phase,
  coalesce(hp.name,h.display_name) helper_name FROM match_ops m LEFT JOIN fields f ON f.id=m.field_id LEFT JOIN turbo_sessions s ON s.id=m.session_id
@@ -40,6 +40,10 @@ export async function listMatches(){
 }
 
 function controller(a,m){return !!m.profile||LEADS.includes(a.role)||String(m.helper_id)===String(a.telegram_id);}
+export const RECOVERY_DAYS=7;
+export function isInMatch(a,m){return !!a&&(String(m.helper_id)===String(a.telegram_id)||String(m.coordinator_id)===String(a.telegram_id)||m.roster.some(r=>r.person_id&&r.person_id===a.person_id||r.team_id&&r.team_id===a.person_team_id));}
+export function canCancelMatch(a,m){return !!a&&(LEADS.includes(a.role)||!!m.profile&&isInMatch(a,m));}
+export function canRecoverMatch(a,m){return canCancelMatch(a,m)&&m.status==='cancelled'&&!!m.cancelled_from&&!!m.cancelled_at&&Date.now()-new Date(m.cancelled_at).getTime()<=RECOVERY_DAYS*86400000;}
 function canReport(a,m){return controller(a,m)||(m.session_id&&m.roster.some(x=>x.person_id&&x.person_id===a.person_id));}
 async function checkHelper(c,helper,m){
  const h=await actor(helper,c);requireThat(h,'Helfer ist nicht freigegeben.');
@@ -172,8 +176,24 @@ export async function matchAction(actorId,id,action,data={},key){return transact
  }else if(action==='lock_resume'){
   lead(a);requireThat(m.status==='paused','Spiel ist nicht pausiert.');await c.query('UPDATE match_ops SET resume_locked=true,version=version+1 WHERE id=$1',[m.id]);
  }else if(action==='cancel'){
-  lead(a);requireThat(m.status!=='finished','Abgeschlossenes Spiel benötigt eine Korrektur.');cleanName(data.reason,500);
-  await c.query("UPDATE match_ops SET status='cancelled',reason=$1,version=version+1 WHERE id=$2",[data.reason,m.id]);if(m.game_id)await c.query("UPDATE games SET status='cancelled',winner_team_id=NULL,version=version+1 WHERE id=$1",[m.game_id]);
+  requireThat(canCancelMatch(a,m),'Nur die Leitung oder Beteiligte eines Turbo-Spiels dürfen abbrechen.');
+  requireThat(['planned','assigned','live','paused','pending','correction'].includes(m.status),'Dieses Spiel kann nicht abgebrochen werden.');
+  const reason=cleanName(data.reason||'Spiel abgebrochen',500);
+  await c.query("UPDATE match_ops SET status='cancelled',cancelled_at=now(),cancelled_from=status,cancelled_by=$1,reason=$2,version=version+1 WHERE id=$3",[String(actorId),reason,m.id]);
+  if(m.game_id)await c.query("UPDATE games SET status='cancelled',winner_team_id=NULL,version=version+1 WHERE id=$1",[m.game_id]);
+ }else if(action==='recover'){
+  requireThat(canRecoverMatch(a,m),'Wiederherstellung nicht erlaubt oder Frist abgelaufen.');
+  const mode=(await one(c,'SELECT mode FROM event_control WHERE id=1')).mode;requireThat(mode===(m.session_id?'turbo':'classic'),'Spiel gehört zum anderen Instanzmodus.');
+  const status=m.cancelled_from==='live'?'paused':m.cancelled_from;
+  requireThat(['planned','assigned','paused','pending','correction'].includes(status),'Ungültiger vorheriger Spielstand.');
+  if(m.game_id){
+   requireThat(!(await one(c,'SELECT tournament_finished FROM settings WHERE id=1')).tournament_finished,'Turnier ist abgeschlossen.');
+   const g=await one(c,'SELECT phase,round_no FROM games WHERE id=$1',[m.game_id]);
+   requireThat(!(await c.query("SELECT id FROM games WHERE NOT is_demo AND status<>'cancelled' AND phase='knockout' AND ($1='group' OR round_no>$2)",[g.phase,g.round_no??0])).rowCount,'Turnier ist bereits fortgeschritten.');
+  }
+  if(status!=='planned'){await checkTeams(c,m);if(!m.profile){await checkField(c,m.field_id,m);await checkHelper(c,m.helper_id,m);}}
+  await c.query("UPDATE match_ops SET status=$1,cancelled_at=NULL,cancelled_from=NULL,cancelled_by=NULL,reason='Wiederhergestellt',version=version+1 WHERE id=$2",[status,m.id]);
+  if(m.game_id)await c.query('UPDATE games SET status=$1,version=version+1 WHERE id=$2',[status==='planned'||status==='assigned'?'scheduled':'paused',m.game_id]);
  }else if(action==='problem'){
   requireThat(canReport(a,m),'Keine Berechtigung.');requireThat(BUSY.includes(m.status),'Spiel nicht aktiv.');await c.query('UPDATE match_ops SET reason=$1 WHERE id=$2',[cleanName(data.reason,500),m.id]);
  }else throw Error('Unbekannte Aktion.');
@@ -200,9 +220,16 @@ export async function metricAction(actorId,id,subjectId,metric,kind,key){return 
   if(event.metric==='round')requireThat(!(await c.query('SELECT id FROM metric_events WHERE match_id=$1 AND id>$2 AND undone_by IS NULL',[m.id,event.id])).rowCount,'Die Runde hat bereits weitere Erfassungen. Zuerst diese korrigieren.');
   await c.query('UPDATE metric_events SET undone_by=$1 WHERE id=$2',[String(actorId),event.id]);if(event.metric==='round')await c.query('UPDATE match_ops SET current_round=greatest(1,current_round-1) WHERE id=$1',[m.id]);return {id:m.id,audit:{eventId:event.id}};
  }
+ requireThat(['add','zero','minus','clear'].includes(kind),'Unbekannte Korrektur.');
  if(metric==='round'){
+  requireThat(['add','minus'].includes(kind),'Ungültige Rundenaktion.');
   requireThat(m.status==='live','Runden nur im laufenden Spiel zählen.');
-  requireThat(privileged||String(m.coordinator_id)===String(actorId)||(String(m.helper_id)===String(actorId)&&!m.roster.some(x=>x.person_id&&x.person_id===a.person_id)),'Nur die festgelegte Betreuung zählt die Runden.');requireThat(m.current_round<10000,'Rundenlimit erreicht.');
+  requireThat(privileged||String(m.coordinator_id)===String(actorId)||(String(m.helper_id)===String(actorId)&&!m.roster.some(x=>x.person_id&&x.person_id===a.person_id)),'Nur die festgelegte Betreuung zählt die Runden.');if(kind==='minus'){
+   const event=await one(c,"SELECT * FROM metric_events WHERE match_id=$1 AND metric='round' AND undone_by IS NULL ORDER BY id DESC LIMIT 1",[m.id]);requireThat(event&&m.current_round>1,'Keine Runde zum Zurücknehmen.');
+   requireThat(!(await c.query('SELECT id FROM metric_events WHERE match_id=$1 AND id>$2 AND undone_by IS NULL',[m.id,event.id])).rowCount,'Die Runde hat weitere Erfassungen. Zuerst diese korrigieren.');
+   await c.query('UPDATE metric_events SET undone_by=$1 WHERE id=$2',[String(actorId),event.id]);await c.query('UPDATE match_ops SET current_round=current_round-1 WHERE id=$1',[m.id]);return {id:m.id,audit:{eventId:event.id}};
+  }
+  requireThat(m.current_round<10000,'Rundenlimit erreicht.');
   await c.query('UPDATE match_ops SET current_round=current_round+1 WHERE id=$1',[m.id]);
   await c.query("INSERT INTO metric_events(match_id,metric,amount,actor_id,round_no) VALUES($1,'round',1,$2,$3)",[m.id,String(actorId),m.current_round+1]);return {id:m.id};
  }
@@ -210,7 +237,19 @@ export async function metricAction(actorId,id,subjectId,metric,kind,key){return 
  requireThat(privileged||(String(m.helper_id)===String(actorId)&&(!m.session_id||!m.roster.some(x=>x.person_id&&x.person_id===a.person_id)))||(m.session_id&&subject.person_id&&subject.person_id===a.person_id)||(m.session_id&&subject.guest_name&&String(m.coordinator_id)===String(actorId)),'Nur eigene Werte oder zugewiesene Spiele erfassen.');
  const config=await one(c,m.session_id?'SELECT metrics FROM turbo_sessions WHERE id=$1':'SELECT metrics FROM event_control WHERE id=$1',[m.session_id||1]);requireThat(config.metrics.includes(metric),'Metrik nicht aktiviert.');
  requireThat(Object.hasOwn(METRICS,metric),'Unbekannte Metrik.');
- if(metric==='empty_round')requireThat(!(await c.query("SELECT id FROM metric_events WHERE match_id=$1 AND subject_id=$2 AND metric='empty_round' AND undone_by IS NULL",[m.id,subject.id])).rowCount,'Leer bereits gemeldet. Zuerst eigene Eingabe zurücknehmen.');
+ if(kind==='minus'||kind==='clear'){
+  requireThat(kind==='clear'?metric==='empty_round':metric!=='empty_round','Ungültige Korrektur.');
+  const event=await one(c,"SELECT * FROM metric_events WHERE match_id=$1 AND subject_id=$2 AND metric=$3 AND amount>0 AND undone_by IS NULL ORDER BY id DESC LIMIT 1",[m.id,subject.id,metric]);
+  requireThat(event,kind==='clear'?'Leer noch nicht gemeldet.':'Kein positiver Wert zum Korrigieren.');
+  await c.query('UPDATE metric_events SET undone_by=$1 WHERE id=$2',[String(actorId),event.id]);
+  if(kind==='minus'){
+   const rest=event.amount-1;const remaining=await one(c,'SELECT id FROM metric_events WHERE match_id=$1 AND subject_id=$2 AND metric=$3 AND undone_by IS NULL LIMIT 1',[m.id,subject.id,metric]);
+   if(rest>0||!remaining)await c.query('INSERT INTO metric_events(match_id,subject_id,metric,amount,actor_id,round_no) VALUES($1,$2,$3,$4,$5,$6)',[m.id,subject.id,metric,rest,String(actorId),event.round_no||m.current_round]);
+  }
+  return {id:m.id,audit:{eventId:event.id,subjectId:subject.id,metric,kind}};
+ }
+ if(metric==='empty_round')requireThat(kind==='add','Leer muss in einer Runde gemeldet werden.');
+ if(metric==='empty_round')requireThat(!(await c.query("SELECT id FROM metric_events WHERE match_id=$1 AND subject_id=$2 AND metric='empty_round' AND undone_by IS NULL",[m.id,subject.id])).rowCount,'Leer bereits gemeldet. Wähle Leer zurücknehmen.');
  const amount=kind==='zero'?0:metric==='empty_round'?m.current_round:1;
  await c.query('INSERT INTO metric_events(match_id,subject_id,metric,amount,actor_id,round_no) VALUES($1,$2,$3,$4,$5,$6)',[m.id,subject.id,metric,amount,String(actorId),m.current_round]);
  return {id:m.id,audit:{subjectId:subject.id,metric,amount}};

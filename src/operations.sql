@@ -174,3 +174,13 @@ CREATE TABLE IF NOT EXISTS mcp_grants (
  admin_id bigint NOT NULL, origin text NOT NULL, scopes text[] NOT NULL,
  access_expires_at timestamptz NOT NULL, refresh_expires_at timestamptz NOT NULL
 );
+
+-- Manual aborts preserve all observations for a time-limited recovery.
+ALTER TABLE match_ops ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+ALTER TABLE match_ops ADD COLUMN IF NOT EXISTS cancelled_from text;
+ALTER TABLE match_ops ADD COLUMN IF NOT EXISTS cancelled_by bigint;
+CREATE TABLE IF NOT EXISTS bot_match_pins (
+ match_id int NOT NULL REFERENCES match_ops(id) ON DELETE CASCADE,
+ chat_id bigint NOT NULL, message_id bigint NOT NULL,
+ PRIMARY KEY(match_id,chat_id)
+);
