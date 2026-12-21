@@ -16,7 +16,12 @@ const secureHeaders=helmet({referrerPolicy:{policy:'strict-origin-when-cross-ori
 // upgrade their same-origin assets to HTTPS or persist HSTS for the test host.
 const testHeaders=helmet({referrerPolicy:{policy:'strict-origin-when-cross-origin'},strictTransportSecurity:false,contentSecurityPolicy:{directives:{upgradeInsecureRequests:null}}});
 app.use((req,res,next)=>(process.env.ALLOW_HTTP_TEST==='1'?testHeaders:secureHeaders)(req,res,next));
-app.get('/favicon.ico',(req,res)=>res.status(204).end());
+app.get('/favicon.ico',async(req,res)=>{
+ const logo=(await db.query('SELECT logo FROM settings WHERE id=1')).rows[0]?.logo;
+ const image=/^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(logo||'');
+ if(!image)return res.status(204).end();
+ res.set('Cache-Control','no-cache').type(image[1]).send(Buffer.from(image[2],'base64'));
+});
 app.get('/readyz',async(req,res)=>{try{await db.query('SELECT id FROM event_control WHERE id=1');res.send('ok');}catch{res.sendStatus(503);}});
 app.get('/healthz',(req,res)=>res.send('ok'));
 app.use('/assets',express.static(fileURLToPath(new URL('../public/',import.meta.url)),{maxAge:'1h',etag:true}));

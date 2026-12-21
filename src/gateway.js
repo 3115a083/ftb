@@ -9,7 +9,7 @@ const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&
 const METHODS=new Set(['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe']);
 export function parseInstances(raw){
  let values;try{values=JSON.parse(raw||'[]');}catch{throw Error('GATEWAY_INSTANCES enthält ungültiges JSON.');}if(!Array.isArray(values)||!values.length||values.length>30)throw Error('1 bis 30 Instanzen konfigurieren.');
- const ids=new Set(),secrets=new Set();for(const x of values){if(!/^[a-z0-9-]{1,12}$/.test(x.id)||ids.has(x.id)||typeof x.name!=='string'||x.name.length>80||!x.name||typeof x.secret!=='string'||x.secret.length<32||secrets.has(x.secret))throw Error('Ungültige oder doppelte Instanzkennung/Zugangsdaten.');const u=new URL(x.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('Ungültige Instanzadresse.');x.url=u.origin;ids.add(x.id);secrets.add(x.secret);}
+ const ids=new Set(),secrets=new Set(),groups=new Set();for(const x of values){if(!/^[a-z0-9-]{1,12}$/.test(x.id)||ids.has(x.id)||typeof x.name!=='string'||x.name.length>80||!x.name||typeof x.secret!=='string'||x.secret.length<32||secrets.has(x.secret))throw Error('Ungültige oder doppelte Instanzkennung/Zugangsdaten.');const u=new URL(x.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('Ungültige Instanzadresse.');x.url=u.origin;ids.add(x.id);secrets.add(x.secret);if(x.groupChatId){x.groupChatId=String(x.groupChatId);if(!/^-[1-9]\d{0,15}$/.test(x.groupChatId)||groups.has(x.groupChatId))throw Error('Ungültige oder doppelte Telegram-Gruppen-ID.');groups.add(x.groupChatId);}}
  return values;
 }
 export async function createGateway({bot,pool,instances,request=fetch}){
@@ -30,8 +30,8 @@ export async function createGateway({bot,pool,instances,request=fetch}){
   const {method,args}=req.body||{};if(!METHODS.has(method)||!Array.isArray(args)||args.length>5)return res.sendStatus(400);
   try{
    if(method==='downloadImage')return res.json({result:(await imageBytes(bot,args[0])).toString('base64')});
-   if(method==='sendMessage'){args[1]=`[${instance.name}]\n${String(args[1]).slice(0,3950)}`;args[2]=await keyboard(args[2],instance,args[0]);}
-   if(method==='editMessageText'){args[0]=`[${instance.name}]\n${String(args[0]).slice(0,3950)}`;args[1]=await keyboard(args[1],instance,args[1]?.chat_id);}
+   if(method==='sendMessage'){args[1]=String(args[1]).slice(0,4050);args[2]=await keyboard(args[2],instance,args[0]);}
+   if(method==='editMessageText'){args[0]=String(args[0]).slice(0,4050);args[1]=await keyboard(args[1],instance,args[1]?.chat_id);}
    if(method==='sendDocument'){if(!args[1]?.ftbBuffer||typeof args[1].ftbBuffer!=='string')return res.sendStatus(400);args[1]=Buffer.from(args[1].ftbBuffer,'base64');if(args[1].length>8*1024*1024)return res.sendStatus(413);}
    res.json({result:await bot[method](...args)});
   }catch{res.status(502).json({error:'Telegram-Aktion fehlgeschlagen.'});}
@@ -41,12 +41,20 @@ export async function createGateway({bot,pool,instances,request=fetch}){
  async function handle(type,payload){
   const msg=type==='message'?payload:payload.message;const user=payload.from;if(!user?.id)return;
   if(['group','supergroup'].includes(msg?.chat?.type)){
-   if(type!=='message'||!/^\/(?:ftb_verbinden|ftb_trennen|statistik|updates)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
-   const current=(await pool.query('SELECT instance_id FROM gateway_groups WHERE chat_id=$1',[String(msg.chat.id)])).rows[0]?.instance_id;
+   const chat=String(msg.chat.id),pinned=instances.find(x=>String(x.groupChatId||'')===chat);
+   const current=pinned?.id||(await pool.query('SELECT instance_id FROM gateway_groups WHERE chat_id=$1',[chat])).rows[0]?.instance_id;
+   if(type==='callback'){
+    const token=/^g:([a-f0-9]{24})$/.exec(payload.data||'')?.[1];
+    const saved=token&&current?(await pool.query('SELECT * FROM gateway_callbacks WHERE token=$1 AND actor_id=$2 AND instance_id=$3 AND expires_at>now()',[token,chat,current])).rows[0]:null;
+    const instance=instances.find(x=>x.id===current);
+    if(!saved||!instance||(instance.groupChatId&&String(instance.groupChatId)!==chat)){await bot.answerCallbackQuery(payload.id,{text:'Gruppe nicht verbunden oder Button abgelaufen.'}).catch(()=>{});return;}
+    try{return await forward(instance,type,{...payload,data:saved.data});}catch{await bot.answerCallbackQuery(payload.id,{text:'Instanz nicht erreichbar.'}).catch(()=>{});return;}
+   }
+   if(type!=='message'||!/^\/(?:ftb_verbinden|ftb_trennen|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
    const bind=/^\/ftb_verbinden(?:@\w+)?\s+([a-z0-9-]{1,12})\s+[a-f0-9]{36}$/.exec(payload.text||'');
    const instance=instances.find(x=>x.id===(bind?.[1]||current));if(!instance)return;
-   if(current&&bind&&bind[1]!==current)return bot.sendMessage(msg.chat.id,'Zuerst /ftb_trennen für die bisherige Instanz senden.');
-   try{const result=await forward(instance,type,payload);if(result.groupBound)await pool.query('INSERT INTO gateway_groups(chat_id,instance_id) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[String(msg.chat.id),instance.id]);if(result.groupUnbound)await pool.query('DELETE FROM gateway_groups WHERE chat_id=$1 AND instance_id=$2',[String(msg.chat.id),instance.id]);}catch{await bot.sendMessage(msg.chat.id,'⚠️ Instanz derzeit nicht erreichbar.').catch(()=>{});}return;
+   if((current&&bind&&bind[1]!==current)||(instance.groupChatId&&String(instance.groupChatId)!==chat))return bot.sendMessage(msg.chat.id,'⚠️ Zuerst bisherige Instanz trennen. Per Compose festgelegte Gruppen in der Konfiguration ändern.');
+   try{const result=await forward(instance,type,payload);if(result.groupBound&&!pinned)await pool.query('INSERT INTO gateway_groups(chat_id,instance_id) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[chat,instance.id]);if(result.groupUnbound&&!pinned)await pool.query('DELETE FROM gateway_groups WHERE chat_id=$1 AND instance_id=$2',[chat,instance.id]);}catch{await bot.sendMessage(msg.chat.id,'⚠️ Instanz derzeit nicht erreichbar.').catch(()=>{});}return;
   }
   if(msg?.chat?.type!=='private')return;
   const chat=msg.chat.id;try{
@@ -71,7 +79,18 @@ export async function createGateway({bot,pool,instances,request=fetch}){
   }catch{await bot.sendMessage(chat,'⚠️ Instanz derzeit nicht erreichbar. Bitte später erneut versuchen.').catch(()=>{});}
  }
  app.use((err,req,res,next)=>{if(!res.headersSent)res.status(400).json({error:'Ungültige Anfrage.'});});
- return {app,onMessage:m=>handle('message',m),onCallback:q=>handle('callback',q)};
+ // Serialize a group's routing decisions. Two simultaneous binding codes cannot
+ // connect one chat to different instances before the first binding is persisted.
+ const groupQueues=new Map();
+ function route(type,payload){
+  const chat=(type==='message'?payload:payload.message)?.chat;
+  if(!['group','supergroup'].includes(chat?.type))return handle(type,payload);
+  const key=String(chat.id),prior=groupQueues.get(key)||Promise.resolve();
+  const task=prior.catch(()=>{}).then(()=>handle(type,payload));groupQueues.set(key,task);
+  const release=()=>{if(groupQueues.get(key)===task)groupQueues.delete(key);};void task.then(release,release);
+  return task;
+ }
+ return {app,onMessage:m=>route('message',m),onCallback:q=>route('callback',q)};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const instances=parseInstances(process.env.GATEWAY_INSTANCES),pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:3});

@@ -15,7 +15,7 @@ const groups = {
   '⏭️': ['Überspringen'],
   '❌': ['Abbrechen','Ablehnen','Verwerfen','Verwerfen und Übersicht öffnen','Spiel absagen','Ungespielten Plan verwerfen'],
   '🔐': ['Als Helfer anmelden','Beitrittsanfragen','Anmeldearten kombinieren','Seitenpasswort ändern','Veranstaltungspasswort','Passwortkonto anlegen / ändern','Telegram-ID freigeben','Fortsetzung sperren','Zugang entziehen','Alle Website-Sitzungen widerrufen','Öffentliche Bereiche'],
-  '🔗': ['Team einladen','Gruppe verbinden','Mit Teilnehmerprofil verknüpfen','Link widerrufen'],
+  '🔗': ['Teammitglied einladen','Gruppe verbinden','Mit Teilnehmerprofil verknüpfen','Link widerrufen'],
   '🔄': ['Revanche','Weitere Runde','Runde weiter','Automatisch einteilen','Feld wechseln','Gruppe ändern','Nächstes Spiel vorschlagen','Besetzung als Vorlage'],
   '📝': ['Korrigieren','Gewinner korrigieren','Sieger korrigieren','Ergebnis reparieren','Daten bearbeiten','Name ändern','Feld umbenennen','Titel','Beschreibung','Spiel nachtragen'],
   '📥': ['Importentwürfe','Mehrere importieren','Personen gesammelt importieren','Teams mit Spielernamen importieren'],

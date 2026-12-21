@@ -16,7 +16,7 @@ beforeEach(async()=>{
  await db.query('TRUNCATE group_invites,telegram_groups,bot_ui_messages,site_sessions,site_accounts,site_challenges,teams,people,staff,fields,turbo_sessions,match_ops,match_roster,metric_events,join_requests,login_limits,operation_requests,audit_log,event_control RESTART IDENTITY CASCADE');
  await db.query('INSERT INTO event_control(id) VALUES(1)');
  await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES(1,'Admin','admin'),(2,'Leitung','lead'),(3,'Helfer','helper'),(4,'Helfer zwei','helper')");
- await db.query('UPDATE settings SET winner_team_id=NULL,tournament_finished=false,demo_enabled=false');
+ await db.query('UPDATE settings SET winner_team_id=NULL,tournament_finished=false,demo_enabled=false,logo=NULL');
 });
 let seq=0;const key=()=>`test-${++seq}`;
 async function fixture({guest=false}={}){
@@ -311,7 +311,7 @@ test('gateway binds old buttons to their originating instance and user across sw
  const request=async(url,options)=>{forwarded.push({url,body:JSON.parse(options.body)});return {ok:true};};
  const gateway=await createGateway({bot,pool:db,instances,request});const server=gateway.app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  const from={id:1},message={chat:{id:1,type:'private'},message_id:2};try{
-  const r=await fetch(`http://127.0.0.1:${server.address().port}/rpc/one`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+instances[0].secret},body:JSON.stringify({method:'sendMessage',args:[1,'Spiel prüfen',{reply_markup:{inline_keyboard:[[{text:'Freigeben',callback_data:'approve:12:2'}]]}}]})});assert.equal(r.status,200);const old=messages.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data;assert.ok(Buffer.byteLength(old)<=64);assert.match(messages.at(-1)[1],/Erste/);
+  const r=await fetch(`http://127.0.0.1:${server.address().port}/rpc/one`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+instances[0].secret},body:JSON.stringify({method:'sendMessage',args:[1,'[Echter Seitentitel]\nSpiel prüfen',{reply_markup:{inline_keyboard:[[{text:'Freigeben',callback_data:'approve:12:2'}]]}}]})});assert.equal(r.status,200);const old=messages.at(-1)[2].reply_markup.inline_keyboard[0][0].callback_data;assert.ok(Buffer.byteLength(old)<=64);assert.equal(messages.at(-1)[1],'[Echter Seitentitel]\nSpiel prüfen');
   await gateway.onCallback({id:'select',from,message,data:'select:two'});assert.match(forwarded.at(-1).url,/two/);
   const restarted=await createGateway({bot,pool:db,instances,request});await restarted.onCallback({id:'old',from,message,data:old});assert.match(forwarded.at(-1).url,/one/);assert.equal(forwarded.at(-1).body.payload.data,'approve:12:2');
   const before=forwarded.length;await restarted.onCallback({id:'stolen',from:{id:2},message:{chat:{id:2,type:'private'}},data:old});assert.equal(forwarded.length,before);
@@ -676,7 +676,7 @@ test('Telegram navigation prioritises daily play, keeps setup nested and offers 
  assert.ok(buttons().some(b=>b.text==='▶ Jetzt spielen'));
  assert.ok(buttons().some(b=>b.text==='🏆 Jahresrangliste'));
  assert.ok(!buttons().some(b=>['day:invite','day:revoke','imports','page','tournament','day:person'].includes(b.callback_data)));
- await click('Spieler & Team');assert.ok(buttons().some(b=>b.text==='🔗 Team einladen'));
+ await click('Spieler & Team');assert.ok(buttons().some(b=>b.text==='🔗 Teammitglied einladen'));
  await click('Spieler hinzufügen');assert.ok(!buttons().some(b=>b.callback_data.startsWith('form:back:')));
  await click('Abbrechen');assert.match(msg.text,/Spieler & Team/);
  await click('Spieler hinzufügen');await ctl.onMessage({from:{id:1},chat:{id:1,type:'private'},message_id:123,text:'Max'});
@@ -712,4 +712,71 @@ test('Testdaten appear in both website modes, remain distinct from real records 
   assert.equal(Number((await db.query('SELECT count(*) n FROM people')).rows[0].n),rosterCount);
   assert.equal(Number((await db.query('SELECT count(*) n FROM match_ops')).rows[0].n),matchCount);
  }
+});
+
+test('Telegram group control is opt in, scoped to the current group, and never grants role or draft ownership',async()=>{
+ const {alice,bob,game}=await fixture();
+ const sent=[],answered=[];let seq=0;
+ const ctl=createBotController({sendMessage:async(chat,text,options)=>{sent.push({chat,text,options});return {message_id:++seq};},answerCallbackQuery:async(id,options)=>answered.push(options),deleteMessage:async()=>{}});
+ const chat={id:-4001,type:'supergroup',title:'Vereinsgruppe'};
+ const message=(id,text,c=chat)=>ctl.onMessage({from:{id},chat:c,message_id:++seq,text});
+ const callback=(id,data,c=chat)=>ctl.onCallback({id:key(),from:{id},data,message:{chat:c,message_id:seq}});
+ await db.query("INSERT INTO telegram_groups(chat_id,title,enabled_by) VALUES(-4001,'Verein',1)");
+ await message(1,'/ftb');assert.equal(sent.length,0);
+ await message(3,'/steuerung an');assert.equal((await db.query('SELECT control_enabled FROM telegram_groups')).rows[0].control_enabled,false);
+ await message(1,'/steuerung an');assert.equal((await db.query('SELECT control_enabled FROM telegram_groups')).rows[0].control_enabled,true);
+ await db.query("UPDATE settings SET title='Vereinsabend' WHERE id=1");
+ await message(1,'/ftb');assert.match(sent.at(-1).text,/^\[Vereinsabend\]/);
+ const options=sent.at(-1).options.reply_markup.inline_keyboard.flat();
+ assert.ok(options.some(b=>b.callback_data==='day:live'));assert.ok(!options.some(b=>b.callback_data==='manage'));
+ const before=sent.length;await message(99,'/ftb');assert.equal(sent.length,before);
+ await callback(3,'manage');assert.equal(sent.length,before);assert.match(answered.at(-1).text,/Keine Berechtigung/);
+ await callback(1,'day:live');const profile=sent.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.includes('day:play:'));
+ await callback(1,profile.callback_data);const owner=ctl.drafts.get('-4001:1');assert.ok(owner);
+ const pick=sent.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.startsWith('form:pick:'));
+ await callback(3,pick.callback_data);assert.equal(owner.step,0);assert.equal(ctl.drafts.has('-4001:3'),false);
+ await callback(3,profile.callback_data);assert.ok(ctl.drafts.get('-4001:3'));assert.notEqual(owner.nonce,ctl.drafts.get('-4001:3').nonce);
+ await callback(1,pick.callback_data);assert.ok(owner.values.sideA.length);
+ await message(1,'/abbrechen');assert.ok(!ctl.drafts.get('-4001:1'));assert.ok(ctl.drafts.get('-4001:3'));
+ // Permissions come from FTB, not group membership or shared buttons.
+ await matchAction(1,game.id,'report',{side:'A'},key());const m=await getMatch(game.id);
+ await callback(3,`approve:${game.id}:${m.version}`);assert.equal((await getMatch(game.id)).status,'pending');
+ await callback(2,`approve:${game.id}:${m.version}`);assert.equal((await getMatch(game.id)).status,'finished');
+ await message(1,'/steuerung aus');const previous=sent.length;await callback(1,'day:live');assert.equal(sent.length,previous);
+ // Another group does not inherit the binding.
+ await message(1,'/ftb',{...chat,id:-4002});assert.equal(sent.length,previous);
+ await db.query("UPDATE staff SET role='revoked' WHERE telegram_id=3");await message(1,'/steuerung an');await callback(3,profile.callback_data);assert.ok(!ctl.drafts.get('-4001:3')||ctl.drafts.get('-4001:3').step===0);
+});
+
+test('Uploaded site PNG is also the favicon and empty logos return no icon',async()=>{
+ const {savePage}=await import('../src/page-settings.js');
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2sAAAAASUVORK5CYII=','base64');
+ await savePage(1,'logo',{value:'data:image/png;base64,'+png.toString('base64')},key());
+ await loginServer(async base=>{
+  const res=await fetch(base+'/favicon.ico');assert.equal(res.status,200);assert.equal(res.headers.get('content-type'),'image/png');assert.deepEqual(Buffer.from(await res.arrayBuffer()),png);
+  assert.match(await (await fetch(base+'/')).text(),/<link rel="icon" href="\/favicon.ico">/);
+  await savePage(1,'logo',{value:null},key());assert.equal((await fetch(base+'/favicon.ico')).status,204);
+ });
+});
+
+test('Compose group pins reserve separate chat IDs and reject copied callbacks across groups and private chats',async()=>{
+ const {parseInstances,createGateway}=await import('../src/gateway.js');
+ const instances=parseInstances(JSON.stringify([{id:'one',name:'Eins',url:'http://one:3000',secret:'a'.repeat(48),groupChatId:'-5551'},{id:'two',name:'Zwei',url:'http://two:3000',secret:'b'.repeat(48),groupChatId:'-5552'}]));
+ assert.throws(()=>parseInstances(JSON.stringify([instances[0],{...instances[1],groupChatId:'-5551'}])),/Gruppen-ID/);
+ let sent;const forwarded=[],bot={sendMessage:async(...a)=>{sent=a;return{};},answerCallbackQuery:async()=>{}};
+ const gateway=await createGateway({bot,pool:db,instances,request:async(url,options)=>{forwarded.push({url,...JSON.parse(options.body)});return {ok:true,json:async()=>({})};}});
+ const group={id:-5551,type:'supergroup'},other={id:-5552,type:'supergroup'};
+ await gateway.onMessage({from:{id:3},chat:group,text:'/ftb',message_id:1});assert.match(forwarded.at(-1).url,/one/);
+ await gateway.onMessage({from:{id:3},chat:other,text:'/ftb',message_id:1});assert.match(forwarded.at(-1).url,/two/);
+ const server=gateway.app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ try{
+  const res=await fetch('http://127.0.0.1:'+server.address().port+'/rpc/one',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+instances[0].secret},body:JSON.stringify({method:'sendMessage',args:[group.id,'[Seitentitel]\nSpiel',{reply_markup:{inline_keyboard:[[{text:'Spiel',callback_data:'match:12'}]]}}]})});assert.equal(res.status,200);
+  const token=sent[2].reply_markup.inline_keyboard[0][0].callback_data;
+  const click=(id,chat)=>gateway.onCallback({id:key(),from:{id},message:{chat},data:token});
+  await click(3,group);assert.equal(forwarded.at(-1).payload.from.id,3);assert.equal(forwarded.at(-1).payload.data,'match:12');
+  await click(4,group);assert.equal(forwarded.at(-1).payload.from.id,4);
+  const count=forwarded.length;await click(4,other);await click(4,{id:4,type:'private'});assert.equal(forwarded.length,count);
+ }finally{await new Promise(r=>server.close(r));}
+ const {groupState}=await import('../src/groups.js');const old=process.env.TELEGRAM_GROUP_ID;process.env.TELEGRAM_GROUP_ID='-5551';
+ try{assert.equal((await groupState(-5551)).control_enabled,true);assert.equal(await groupState(-5552),null);}finally{if(old===undefined)delete process.env.TELEGRAM_GROUP_ID;else process.env.TELEGRAM_GROUP_ID=old;}
 });

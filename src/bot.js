@@ -3,7 +3,7 @@ import {buttonLabel,messageLabel} from './bot-labels.js';
 import {imageBytes} from './media.js';
 import {dayMenu} from './day-menu.js';
 import {levels,joinTeam} from './matchday.js';
-import { groupMessage, inviteGroup, rememberTelegram, publishGroups } from './groups.js';
+import { groupMessage, inviteGroup, rememberTelegram, publishGroups, isGroup, groupState, telegramHeading } from './groups.js';
 import { parseImport } from './imports.js';
 import { parseDate, displayDate } from './dates.js';
 import { remoteBot } from './bot-transport.js';
@@ -32,17 +32,21 @@ const title=m=>`${sideName(m,'A')} gegen ${sideName(m,'B')}`;
 const pagination=(prefix,page,total)=>[...(page>0?[[button('Vorherige',prefix+':'+(page-1))]]:[]),...((page+1)*8<total?[[button('Weitere',prefix+':'+(page+1))]]:[])];
 const clipped=s=>String(s).length>45?String(s).slice(0,42)+'...':String(s);
 const privateMessage=m=>m?.chat?.type==='private'&&m.from?.id;
+const groupChat=chat=>String(chat).startsWith('-');
+const groupAction=data=>/^(?:home|abort|overview|annual|list:(?:mine|active|pending|planned|finished|all):\d+|match:\d+|subject:\d+:\d+|metric:.*|winner:\d+|report(?:_preview)?:.*|approve:.*|do:(?:start|pause|resume):.*|problem:\d+|fields|(?:field|field_confirm|field_do|suggest|assign|move|pickhelper|helper|assign_check|assign_do|move_do|more|lock|coordinator|cancel|correct|return|classic_guests):.*|form:.*|day:(?:live|past|history|detail:\d+|play:.*|again:\d+|correct:\d+))$/.test(data);
+const draftKey=(id,chat=id)=>groupChat(chat)?String(chat)+':'+id:String(id);
 
 // All callbacks and form submissions re-check authorization against the database.
 // Drafts expire and cannot be saved using a button from an older dialog.
 export function createBotController(bot,{username}={}){
  const drafts=new Map(),queues=new Map(),pending=new Map(),outputs=new Map();
  const send=(chat,text,rows=[])=>{
+  if(groupChat(chat))return telegramHeading(messageLabel(text)).then(body=>bot.sendMessage(chat,body,kb(rows.map(row=>row.filter(b=>groupAction(b.callback_data))).filter(row=>row.length))));
   const chatKey=String(chat),previous=outputs.get(chatKey)||Promise.resolve();
   const task=previous.catch(()=>{}).then(async()=>{
    const old=(await db.query('SELECT message_id FROM bot_ui_messages WHERE chat_id=$1',[chatKey])).rows[0];
    // Delete the prior navigation only after its replacement was delivered and saved.
-   const result=await bot.sendMessage(chat,messageLabel(text).slice(0,4050),kb(rows));
+   const result=await bot.sendMessage(chat,await telegramHeading(messageLabel(text)),kb(rows));
    if(Number.isSafeInteger(result?.message_id)&&result.message_id>0){
     await db.query('INSERT INTO bot_ui_messages(chat_id,message_id) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET message_id=EXCLUDED.message_id',[chatKey,result.message_id]);
     if(old&&String(old.message_id)!==String(result.message_id))await bot.deleteMessage(chat,Number(old.message_id)).catch(()=>{});
@@ -51,12 +55,17 @@ export function createBotController(bot,{username}={}){
   });
   outputs.set(chatKey,task);const release=()=>{if(outputs.get(chatKey)===task)outputs.delete(chatKey);};void task.then(release,release);return task;
  };
- const draftFor=id=>{const f=drafts.get(String(id));if(f&&f.expires>Date.now())return f;drafts.delete(String(id));return null;};
+ const draftFor=(id,chat=id)=>{const key=draftKey(id,chat),f=drafts.get(key);if(f&&f.expires>Date.now())return f;drafts.delete(key);return null;};
  async function notify(text,ids=null){const targets=ids|| (await db.query("SELECT telegram_id FROM staff WHERE role IN ('admin','lead')")).rows.map(x=>x.telegram_id);await Promise.allSettled([...new Set(targets.filter(Boolean).map(String))].map(id=>send(id,text,[back('home','Übersicht öffnen')])));}
  async function home(chat,id){
   const a=await actor(id);
   if(!a)return send(chat,'FTB: Melde dich mit dem Veranstaltungspasswort an. Die Turnierleitung muss deinen Zugang anschließend freigeben.',[[button('Als Helfer anmelden','join')]]);
   const config=await siteConfig(),matches=(await listMatches()).filter(m=>config.mode==='turbo'?m.session_id:m.game_id),own=matches.filter(m=>String(m.helper_id)===String(id)||m.roster.some(r=>r.person_id&&r.person_id===a.person_id));
+  if(groupChat(chat)){
+   const pending=matches.filter(m=>m.status==='pending').length;
+   const rows=[...(config.mode==='turbo'?[[button('▶ Jetzt spielen','day:live'),button('📝 Spiel nachtragen','day:past')],[button('Spieltage','day:history'),button('Jahresrangliste','annual')]]:[]),[button('Meine Spiele','list:mine:0'),button('Spielbetrieb','list:active:0')],[button('Spielplan','list:all:0'),...(config.mode==='classic'&&LEADS.includes(a.role)?[button('Spielfelder','fields')]:[])],...(LEADS.includes(a.role)&&pending?[[button('Freigaben ('+pending+')','list:pending:0')]]:[])];
+   return send(chat,'🎮 Spielsteuerung · '+(a.person_name||a.display_name)+'\nJeder Klick prüft die eigene Rolle. Einstellungen und Einladungen im privaten Bot.',rows);
+  }
   const rows=[];
   let text=`FTB · ${config.mode==='turbo'?'Turbo':'Teamturnier'} · ${a.person_name||a.display_name}\nRolle: ${{admin:'Administration',lead:'Turnierleitung',helper:'Helfer'}[a.role]}\n${own.filter(m=>BUSY.includes(m.status)).length} eigene aktive Begegnungen`;
   if(config.mode==='turbo'){
@@ -77,14 +86,16 @@ export function createBotController(bot,{username}={}){
  async function ask(chat,id,spec){
   const a=await actor(id);if(spec.role==='lead')lead(a);else if(spec.role==='admin')requireThat(a?.role==='admin','Nur Administratoren.');
   for(const [user,old] of drafts)if(old.expires<=Date.now())drafts.delete(user);
-  requireThat(drafts.has(String(id))||drafts.size<1000,'Zu viele offene Dialoge. Bitte später versuchen.');
-  const f={...spec,step:0,values:{...(spec.initial||{})},nonce:randomBytes(5).toString('hex'),expires:Date.now()+900000};drafts.set(String(id),f);return prompt(chat,id);
+  requireThat(drafts.has(draftKey(id,chat))||drafts.size<1000,'Zu viele offene Dialoge. Bitte später versuchen.');
+  const f={...spec,step:0,values:{...(spec.initial||{})},nonce:randomBytes(5).toString('hex'),expires:Date.now()+900000};drafts.set(draftKey(id,chat),f);return prompt(chat,id);
  }
  async function prompt(chat,id){
-  const f=draftFor(id);requireThat(f,'Dialog abgelaufen. Bitte neu öffnen.');
+  const f=draftFor(id,chat);requireThat(f,'Dialog abgelaufen. Bitte neu öffnen.');
+  const groupActor=groupChat(chat)?await actor(id):null;
+  const owner=groupActor?'Dialog für '+(groupActor.person_name||groupActor.display_name||id)+'\n':'';
   if(f.step>=f.fields.length){
    const lines=await Promise.all(f.fields.filter(x=>!x.secret).map(async x=>{const choices=typeof x.choices==='function'?await x.choices(f.values):x.choices;const label=v=>choices?.find(c=>c.value===v)?.label??v;const value=f.values[x.key];return x.label+': '+(value==null||value===''?'Nicht angegeben':x.type==='photo'?'Bild hochgeladen':x.type==='rules'?`${value.parts.length} Textteile`:Array.isArray(value)?value.map(label).join(', '):label(value));}));
-   return send(chat,`${f.title}\n\n${f.summary?await f.summary(f.values):lines.join('\n')}\n\nNoch nicht gespeichert.`,[[button(f.saveLabel||'Speichern',`form:save:${f.nonce}`)],[...(f.fields.length?[button('Zurück',`form:back:${f.nonce}`)]:[]),button('Verwerfen',`form:cancel:${f.nonce}`)]]);
+   return send(chat,`${owner}${f.title}\n\n${f.summary?await f.summary(f.values):lines.join('\n')}\n\nNoch nicht gespeichert.`,[[button(f.saveLabel||'Speichern',`form:save:${f.nonce}`)],[...(f.fields.length?[button('Zurück',`form:back:${f.nonce}`)]:[]),button('Verwerfen',`form:cancel:${f.nonce}`)]]);
   }
   const field=f.fields[f.step],choices=typeof field.choices==='function'?await field.choices(f.values):field.choices;
   const helpText=field.help||({metrics:'Wähle, welche Werte während des Spiels gezählt werden können. Fehlende Werte bleiben unbekannt und werden nicht als null gewertet.',tiebreakers:'Diese Werte entscheiden bei gleicher Siegquote in deiner Auswahlreihenfolge. Nur aktivierte Metriken stehen zur Wahl.',minGames:'Erst ab dieser Anzahl freigegebener Spiele im gewählten Zeitraum erscheint eine Person gewertet in der Rangliste.',coordinatorId:'Diese Person zählt gemeinsame Runden und Gastwerte. Andere Beteiligte melden ihre eigenen Werte. Die Leitung gibt das Ergebnis frei.',playedOn:'Der Spieltag bestimmt Jahr und Zeitraum der Statistik. Leer bedeutet heute in der Veranstaltungszeitzone.',guestA:'Gäste gehören nur zu dieser Begegnung und erhalten keine dauerhaften Profile. Ihre Werte werden gemeinsam ausgewiesen.',guestB:'Gäste gehören nur zu dieser Begegnung und erhalten keine dauerhaften Profile. Ihre Werte werden gemeinsam ausgewiesen.',methods:'Kombiniere beliebige Anmeldearten. Ohne Auswahl bleibt die Website öffentlich. Website-Konten verleihen keine Bot-Verwaltungsrechte.'})[field.key];
@@ -96,14 +107,14 @@ export function createBotController(bot,{username}={}){
   if(f.values[field.key]!=null&&!choices)rows.push([button('Vorbelegung übernehmen',`form:keep:${f.nonce}`)]);
   if(field.optional)rows.push([button(field.type==='photo'?'Kein Logo / Logo entfernen':'Überspringen',`form:skip:${f.nonce}`)]);
   rows.push([...(f.step>0?[button('Zurück',`form:back:${f.nonce}`)]:[]),button('Abbrechen',`form:cancel:${f.nonce}`)]);
-  return send(chat,`${f.title}\nSchritt ${f.step+1}/${f.fields.length}: ${field.dynamic?field.dynamic(f.values):field.label}${field.hint?'\n'+field.hint:''}${f.helpStep===f.step&&helpText?'\n\n'+helpText:''}`,rows);
+  return send(chat,`${owner}${f.title}\nSchritt ${f.step+1}/${f.fields.length}: ${field.dynamic?field.dynamic(f.values):field.label}${field.hint?'\n'+field.hint:''}${groupChat(chat)&&!choices?'\nText mit /ftb_eingabe <Text> senden.':''}${f.helpStep===f.step&&helpText?'\n\n'+helpText:''}`,rows);
  }
  async function accept(chat,id,message){
-  const f=draftFor(id);if(!f)return send(chat,'Keine Eingabe erwartet. Öffne eine Aktion über /start.',[back()]);
+  const f=draftFor(id,chat);if(!f)return send(chat,'Keine Eingabe erwartet. Öffne eine Aktion über /start.',[back()]);
   const a=await actor(id);if(f.role==='lead')lead(a);if(f.role==='admin')requireThat(a?.role==='admin','Keine Berechtigung.');
   const field=f.fields[f.step];requireThat(field,'Bitte Speichern oder Verwerfen wählen.');
   let value=message.text||'';
-  if(field.secret){await bot.deleteMessage(chat,message.message_id).catch(()=>{});drafts.delete(String(id));return f.submit({...f.values,[field.key]:value},`msg:${chat}:${message.message_id}`);}
+  if(field.secret){await bot.deleteMessage(chat,message.message_id).catch(()=>{});drafts.delete(draftKey(id,chat));return f.submit({...f.values,[field.key]:value},`msg:${chat}:${message.message_id}`);}
   if(field.type==='photo'){
    const photo=message.document||message.photo?.at(-1);requireThat(photo&&Number.isFinite(photo.file_size)&&photo.file_size>0&&photo.file_size<=2000000,'Bitte PNG oder JPEG mit höchstens 2 MB als Datei senden. Transparenz bleibt bei PNG-Dateien erhalten.');
    if(message.document)requireThat(['image/png','image/jpeg'].includes(photo.mime_type),'Bitte eine PNG- oder JPEG-Datei senden.');
@@ -116,16 +127,16 @@ export function createBotController(bot,{username}={}){
   f.values[field.key]=value;f.step++;f.page=0;f.expires=Date.now()+900000;return prompt(chat,id);
  }
  async function formCallback(chat,id,parts,key){
-  const [,action,nonce,index]=parts,f=draftFor(id);requireThat(f&&f.nonce===nonce,'Veralteter Dialog. Bitte neu öffnen.');
+  const [,action,nonce,index]=parts,f=draftFor(id,chat);requireThat(f&&f.nonce===nonce,'Veralteter Dialog. Bitte neu öffnen.');
   if(action==='help'){f.helpStep=f.helpStep===f.step?-1:f.step;return prompt(chat,id);}
   if(action==='continue')return prompt(chat,id);
-  if(action==='cancel'||(action==='back'&&f.step===0)){drafts.delete(String(id));return f.cancelTo?callback({id:key,from:{id},message:{chat:{id:chat,type:'private'}},data:f.cancelTo}):home(chat,id);}
+  if(action==='cancel'||(action==='back'&&f.step===0)){drafts.delete(draftKey(id,chat));return f.cancelTo?callback({id:key,from:{id},message:{chat:{id:chat,type:groupChat(chat)?'supergroup':'private'}},data:f.cancelTo}):home(chat,id);}
   if(action==='page'){f.page=num(index);return prompt(chat,id);}
   if(action==='back'){f.page=0;f.step--;f.helpStep=-1;return prompt(chat,id);}
   const field=f.fields[f.step];
   if(action==='save'){
    requireThat(f.step===f.fields.length,'Dialog ist noch nicht vollständig.');const a=await actor(id);if(f.role==='lead')lead(a);if(f.role==='admin')requireThat(a?.role==='admin','Keine Berechtigung.');
-   const result=await f.submit(f.values,key);drafts.delete(String(id));return result;
+   const result=await f.submit(f.values,key);drafts.delete(draftKey(id,chat));return result;
   }
   requireThat(field,'Dialog bereits abgeschlossen.');
   if(action==='keep'){requireThat(f.values[field.key]!=null,'Keine Vorbelegung.');f.step++;f.page=0;return prompt(chat,id);}
@@ -181,7 +192,7 @@ export function createBotController(bot,{username}={}){
   if(BUSY.includes(m.status)&&(controller||participant))rows.push([button('Problem melden',`problem:${m.id}`)]);
   if(!m.profile&&isLead&&BUSY.includes(m.status))rows.push([button('Weitere Aktionen',`more:${m.id}`)]);
   rows.push(back('list:mine:0','Meine Spiele'),back());
-  if(messageId&&bot.editMessageText){try{return await bot.editMessageText(messageLabel(text).slice(0,4050),{chat_id:chat,message_id:messageId,...kb(rows)});}catch(e){if(String(e.response?.body?.description||'').includes('message is not modified'))return;}}
+  if(messageId&&bot.editMessageText){try{return await bot.editMessageText(await telegramHeading(messageLabel(text)),{chat_id:chat,message_id:messageId,...kb(groupChat(chat)?rows.map(r=>r.filter(b=>groupAction(b.callback_data))).filter(r=>r.length):rows)});}catch(e){if(String(e.response?.body?.description||'').includes('message is not modified'))return;}}
   return send(chat,text,rows);
  }
  async function overview(chat,id){requireThat(await actor(id),'Keine Berechtigung.');if((await siteConfig()).mode==='turbo')return send(chat,'Du kannst fortlaufende Spiele ohne Finalspiel erfassen. Neue Begegnungen können jederzeit in einer offenen Sitzung zusammengestellt werden.',[[button('Jahresrangliste','annual'),button('Sitzungen','sessions')],[button('Spielplan','list:all:0')],back()]);const tables=await standings();return send(chat,tables.map(g=>`Gruppe ${g.group}\n${g.teams.map(t=>`${t.disqualified?'DQ':t.place+'.'} ${t.name}: ${t.wins} Siege, ${t.losses} Niederlagen${t.tie_unresolved?' · Gleichstand':''}`).join('\n')}`).join('\n\n')||'Noch keine Gruppen.',[[button('Spielplan','list:all:0'),button('Turbo-Statistik','sessions')],back()]);}
@@ -213,7 +224,13 @@ export function createBotController(bot,{username}={}){
   if(p[1]==='account'||p[1]==='telegram')return ask(chat,id,{role:'admin',title:'Website-Zugang',fields:[{key:'username',label:'Benutzername: a-z, 0-9, Punkt, Bindestrich, Unterstrich'},...(p[1]==='telegram'?[{key:'telegramId',label:'Numerische Telegram-ID'}]:[{key:'password',label:'Neues Passwort: 12 bis 200 Zeichen. Nachricht wird gelöscht.',secret:true}])],submit:async(v,k)=>{await saveSiteAccount(id,v,k);return finish(chat,id,'Website-Zugang gespeichert. Die passende Anmeldeart muss aktiviert sein.');}});
  }
  async function callback(q){
-  const m=q.message,id=q.from.id,chat=m?.chat?.id;if(!privateMessage({...m,from:q.from}))return;
+  const m=q.message,id=q.from.id,chat=m?.chat?.id,group=isGroup(m?.chat);
+  if(!group&&!privateMessage({...m,from:q.from}))return;
+  if(group){
+   const state=await groupState(chat);
+   if(!state?.control_enabled||!await actor(id)||!groupAction(q.data||'')){await bot.answerCallbackQuery(q.id,{text:'Keine Berechtigung oder nur im privaten Bot möglich.'}).catch(()=>{});return;}
+   if((q.data||'').startsWith('form:')&&!draftFor(id,chat)){await bot.answerCallbackQuery(q.id,{text:'Dieser Dialog gehört einer anderen Person oder ist abgelaufen.'}).catch(()=>{});return;}
+  }
   await bot.answerCallbackQuery(q.id).catch(()=>{});
   const data=q.data||'';
   if(data.startsWith('ml:')){await mcpConsent(data.slice(3),id,true);return send(chat,'MCP-Zugriff bestätigt. Kehre zum Browser zurück.');}
@@ -221,15 +238,15 @@ export function createBotController(bot,{username}={}){
   requireThat(Buffer.byteLength(data)<=64,'Ungültige Aktion.');const p=data.split(':'),a=await actor(id);
   if(p[0]==='acceptTeam'){await joinTeam(q.from,p[1]);return home(chat,id);}
   if(p[0]==='join')return ask(chat,id,{title:'Als Helfer anmelden',fields:[{key:'password',label:'Veranstaltungspasswort als private Nachricht senden.',secret:true}],submit:async v=>{const ok=await requestAdmission(q.from,v.password);if(ok)await notify(`Neue Beitrittsanfrage: ${q.from.first_name||'Helfer'}. Bitte Person prüfen und freigeben.`);return send(chat,ok?'Anfrage übermittelt. Die Turnierleitung muss dich persönlich freigeben.':'Anmeldung nicht möglich. Bitte später erneut versuchen.',[back()]);}});
-  if(p[0]==='abort'){drafts.delete(String(id));return home(chat,id);}
+  if(p[0]==='abort'){drafts.delete(draftKey(id,chat));return home(chat,id);}
   if(p[0]==='form')return formCallback(chat,id,p,'callback:'+q.id);
   if(p[0]==='home'&&!a)return home(chat,id);
   requireThat(a,'Bitte zuerst anmelden.');
-  if(draftFor(id))drafts.delete(String(id));
+  if(draftFor(id,chat))drafts.delete(draftKey(id,chat));
   if(p[0]==='home')return home(chat,id);
-  if(p[0]==='team_menu'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return send(chat,'Spieler & Team',[[button('Spieler hinzufügen','day:person')],...(a.role==='admin'?[[button('Team einladen','day:invite'),button('Link widerrufen','day:revoke')]]:[]),back()]);}
+  if(p[0]==='team_menu'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return send(chat,'Spieler & Team',[[button('Spieler hinzufügen','day:person')],...(a.role==='admin'?[[button('Teammitglied einladen','day:invite'),button('Link widerrufen','day:revoke')]]:[]),back()]);}
   if(p[0]==='imports')return importMenu({chat,id,p,a,send,button,back,key:'callback:'+q.id});
-  if(p[0]==='day')return dayMenu({chat,id,p,a,send,ask,button,back,username,key:'callback:'+q.id,peopleChoices,showMatch,guestList});
+  if(p[0]==='day'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return dayMenu({chat,id,p,a,send,ask,button,back,username,key:'callback:'+q.id,peopleChoices,showMatch,guestList});}
   if(p[0]==='help')return send(chat,'Bedienung: /start öffnet die Übersicht. /spiele zeigt deine Begegnungen. /abbrechen verwirft einen Eingabedialog. Schnellaktionen zählen einzelne Werte. Erst Leitungsfreigaben veröffentlichen Ergebnisse. Gäste gelten nur für die jeweilige Turbo-Begegnung.',[back()]);
   if(p[0]==='list')return showList(chat,id,p[1],num(p[2]));
   if(p[0]==='match')return showMatch(chat,id,num(p[1]));
@@ -343,7 +360,7 @@ export function createBotController(bot,{username}={}){
    lead(a);const x=await getMatch(num(p[1]));requireThat(x.game_id&&['planned','assigned'].includes(x.status),'Gäste nur vor Spielbeginn bei Teambegegnungen ändern.');return simple(chat,id,'Gäste für diese Teambegegnung',[{key:'guestA',label:sideName(x,'A')+': Gästenamen durch Komma trennen',optional:true},{key:'guestB',label:sideName(x,'B')+': Gästenamen durch Komma trennen',optional:true}],(v,k)=>setup(id,'classic_guests',{id:x.id,version:x.version,guestA:guestList(v.guestA),guestB:guestList(v.guestB)},k),{initial:{guestA:x.roster.filter(r=>r.side==='A'&&r.guest_name).map(r=>r.guest_name).join(', '),guestB:x.roster.filter(r=>r.side==='B'&&r.guest_name).map(r=>r.guest_name).join(', ')}});
   }
   if(p[0]==='groupsettings'){lead(a);return send(chat,'Gruppen & Updates',[[button('Gruppe verbinden','groupinvite')],[button('? So funktioniert es','grouphelp')]],back('manage'));}
-  if(p[0]==='grouphelp')return send(chat,'Gruppen erhalten nur freigegebene Statistiken und auf Wunsch Spielstarts sowie freigegebene Ergebnisse. Erstelle einen Verbindungscode und sende ihn selbst in der Gruppe. Codes gelten zehn Minuten und einmal. /updates an oder aus steuert Meldungen. /ftb_trennen trennt die Gruppe. Verwaltung und Geheimnisse bleiben privat.',[back('groupsettings')]);
+  if(p[0]==='grouphelp')return send(chat,'Gruppen erhalten nur freigegebene Statistiken und auf Wunsch Spielstarts sowie freigegebene Ergebnisse. Erstelle einen Verbindungscode und sende ihn selbst in der Gruppe. /steuerung an erlaubt Spielaktionen für freigegebene Personen. Einstellungen bleiben privat. Codes gelten zehn Minuten und einmal. /updates an oder aus steuert Meldungen. /ftb_trennen trennt die Gruppe. Verwaltung und Geheimnisse bleiben privat.',[back('groupsettings')]);
   if(p[0]==='groupinvite'){lead(a);const token=await inviteGroup(id,'callback:'+q.id),instance=process.env.INSTANCE_ID||'local';return send(chat,`Füge den Bot zur Gruppe hinzu und sende dort selbst:\n/ftb_verbinden${username?'@'+username:''} ${instance} ${token}\n\nGilt einmal und zehn Minuten. Danach /statistik oder /updates an.`,[back('groupsettings')]);}
   if(p[0]==='people'){
    lead(a);const pageIndex=num(p[1]||0);const people=await db.query('SELECT p.*,t.name team FROM people p LEFT JOIN teams t ON t.id=p.team_id ORDER BY p.id');return send(chat,'Teilnehmer und Teammitgliedschaften',[...people.rows.slice(pageIndex*8,pageIndex*8+8).map(x=>[button(x.name+(x.team?' · '+x.team:''),`person:${x.id}`)]),[button('Person hinzufügen','person_add'),button('Mehrere importieren','bulk:people')],...pagination('people',pageIndex,people.rows.length),back('manage')]);
@@ -432,7 +449,16 @@ export function createBotController(bot,{username}={}){
   throw Error('Aktion nicht verfügbar. Bitte /start öffnen.');
  }
  async function message(m){
-  if(['group','supergroup'].includes(m.chat?.type)){const addressed=/^\/\w+@(\w+)/.exec(m.text||'')?.[1];if(username&&addressed&&addressed.toLowerCase()!==username.toLowerCase())return;return groupMessage(bot,m);}
+  if(isGroup(m.chat)){
+   const addressed=/^\/\w+@(\w+)/.exec(m.text||'')?.[1];if(username&&addressed&&addressed.toLowerCase()!==username.toLowerCase())return;
+   const command=/^\/(ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s+([\s\S]*))?$/.exec(m.text||'');
+   if(!command)return groupMessage(bot,m);
+   const id=m.from?.id,chat=m.chat.id,state=await groupState(chat);
+   if(!state?.control_enabled||!await actor(id))return;
+   if(command[1]==='ftb_eingabe'){requireThat(command[2],'Text nach /ftb_eingabe eingeben.');return accept(chat,id,{...m,text:command[2]});}
+   if(command[1]!=='abbrechen'&&draftFor(id,chat)){const f=draftFor(id,chat);return send(chat,'Offener Dialog. Fortsetzen oder verwerfen?',[[button('Dialog fortsetzen',`form:continue:${f.nonce}`),button('Verwerfen',`form:cancel:${f.nonce}`)]]);}
+   return callback({id:'group:'+chat+':'+m.message_id,from:m.from,message:m,data:command[1]==='abbrechen'?'abort':command[1]==='spiele'?'list:mine:0':'home'});
+  }
   if(!privateMessage(m))return;const id=m.from.id,chat=m.chat.id,text=m.text||'',command=text.match(/^\/(\w+)(?:@\w+)?(?:\s|$)/)?.[1];
   if(command){
    if(command==='mcp_widerrufen'){await revokeMcp(id);return send(chat,'Alle deine MCP-Anmeldungen widerrufen.');}
@@ -447,7 +473,7 @@ Nur bestätigen, wenn du diese Anmeldung selbst gestartet hast und der Code übe
    if(command==='start'&&/^\/start(?:@\w+)? web_/.test(text)){const token=/^\/start(?:@\w+)? web_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);requireThat(token&&token[1]===(process.env.INSTANCE_ID||'local'),'Anmeldung gehört zu einer anderen Instanz.');const preview=await confirmWebLogin(token[2],id);return send(chat,`Website-Anmeldung für ${preview.site}\nBrowser-Code: ${preview.code}\nNur bestätigen, wenn du diese Anmeldung selbst im Browser begonnen hast und der Code dort übereinstimmt.`,[[button('Meine Browser-Anmeldung bestätigen','wl:'+token[2])]]);}
    const routes={importe:'imports',start:'home',spiele:'list:mine:0',teams:'teams',turnier:'tournament',seite:'page',verwaltung:'manage',hilfe:'help',abbrechen:'abort'};
    if(routes[command]){
-    const f=draftFor(id);if(f&&command!=='abbrechen')return send(chat,'Du hast einen ungespeicherten Dialog. Fortsetzen oder verwerfen?',[[button('Dialog fortsetzen',`form:continue:${f.nonce}`)],[button('Verwerfen und Übersicht öffnen','abort')]]);
+    const f=draftFor(id,chat);if(f&&command!=='abbrechen')return send(chat,'Du hast einen ungespeicherten Dialog. Fortsetzen oder verwerfen?',[[button('Dialog fortsetzen',`form:continue:${f.nonce}`)],[button('Verwerfen und Übersicht öffnen','abort')]]);
     return callback({id:'command:'+chat+':'+m.message_id,from:m.from,message:m,data:routes[command]});
    }
   }
@@ -456,7 +482,7 @@ Nur bestätigen, wenn du diese Anmeldung selbst gestartet hast und der Code übe
  async function safe(fn,update){try{return await fn(update);}catch(e){
   // Telegram errors may include token-bearing request URLs. Never log raw errors.
   const chat=update.message?.chat?.id||update.chat?.id;
-  if(chat&&['group','supergroup'].includes(update.chat?.type))return bot.sendMessage(chat,e.code?'Aktion fehlgeschlagen.':String(e.message).slice(0,300)).catch(()=>{});
+  if(chat&&isGroup(update.message?.chat||update.chat))return bot.sendMessage(chat,await telegramHeading('⚠️ '+(e.code?'Aktion fehlgeschlagen.':String(e.message).slice(0,300)))).catch(()=>{});
   if(chat)return send(chat,'⚠️ '+(e.code?'Aktion fehlgeschlagen. Bitte aktuellen Stand öffnen.':String(e.message).slice(0,300)),[back()]).catch(()=>{});
  }}
  function enqueue(update,fn){const id=String(update.from?.id||'');if((pending.get(id)||0)>=10)return Promise.resolve();pending.set(id,(pending.get(id)||0)+1);const previous=queues.get(id)||Promise.resolve();const task=previous.catch(()=>{}).then(()=>safe(async ev=>{if(privateMessage({...ev.message,...ev,chat:ev.message?.chat||ev.chat,from:ev.from}))await rememberTelegram(ev.from);return fn(ev);},update));queues.set(id,task);void task.finally(()=>{pending.set(id,(pending.get(id)||1)-1);if(!pending.get(id))pending.delete(id);if(queues.get(id)===task)queues.delete(id);});return task;}

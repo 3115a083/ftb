@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS person_urls(path text PRIMARY KEY,person_id int NOT N
 CREATE UNIQUE INDEX IF NOT EXISTS person_url_case ON person_urls(lower(path));
 CREATE TABLE IF NOT EXISTS group_invites(token_hash text PRIMARY KEY,created_by bigint NOT NULL,expires_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS telegram_groups(chat_id bigint PRIMARY KEY,title text NOT NULL,updates boolean NOT NULL DEFAULT false,enabled_by bigint NOT NULL);
+ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS control_enabled boolean NOT NULL DEFAULT false;
 
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS telegram_known boolean NOT NULL DEFAULT false;
 

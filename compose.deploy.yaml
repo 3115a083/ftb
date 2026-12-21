@@ -31,6 +31,7 @@ services:
       DATABASE_URL: postgresql://ftb_tournament:${TOURNAMENT_DB_PASSWORD:?Set TOURNAMENT_DB_PASSWORD}@db:5432/ftb_tournament
       BOT_GATEWAY_URL: http://gateway:3000
       INSTANCE_ID: turnier
+      TELEGRAM_GROUP_ID: ${TURNIER_GROUP_ID:-}
       INSTANCE_SECRET: ${TOURNAMENT_SECRET:?Set TOURNAMENT_SECRET}
       INSTANCE_MODE: classic
       TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:?Set TELEGRAM_ADMIN_IDS}
@@ -45,6 +46,7 @@ services:
       DATABASE_URL: postgresql://ftb_turbo:${TURBO_DB_PASSWORD:?Set TURBO_DB_PASSWORD}@db:5432/ftb_turbo
       BOT_GATEWAY_URL: http://gateway:3000
       INSTANCE_ID: turbo
+      TELEGRAM_GROUP_ID: ${TURBO_GROUP_ID:-}
       INSTANCE_SECRET: ${TURBO_SECRET:?Set TURBO_SECRET}
       INSTANCE_MODE: turbo
       TURBO_PRIVATE: ${TURBO_PRIVATE:-1}
@@ -60,7 +62,7 @@ services:
       DATABASE_URL: postgresql://ftb_gateway:${GATEWAY_DB_PASSWORD:?Set GATEWAY_DB_PASSWORD}@db:5432/ftb_gateway
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
       GATEWAY_INSTANCES: >-
-        [{"id":"turnier","name":"Tagesturnier","url":"http://turnier:3000","secret":"${TOURNAMENT_SECRET}"},{"id":"turbo","name":"Turbo-Jahresrunde","url":"http://turbo:3000","secret":"${TURBO_SECRET}"}]
+        [{"id":"turnier","name":"Tagesturnier","groupChatId":"${TURNIER_GROUP_ID:-}","url":"http://turnier:3000","secret":"${TOURNAMENT_SECRET}"},{"id":"turbo","name":"Turbo","groupChatId":"${TURBO_GROUP_ID:-}","url":"http://turbo:3000","secret":"${TURBO_SECRET}"}]
   db:
     image: postgres:17-alpine
     restart: unless-stopped
