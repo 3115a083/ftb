@@ -13,7 +13,7 @@ let db,stop;
 before(async()=>{({db,stop}=await database());});
 after(async()=>{await stop();});
 beforeEach(async()=>{
- await db.query('TRUNCATE group_invites,telegram_groups,bot_ui_messages,site_sessions,site_accounts,site_challenges,teams,people,staff,fields,turbo_sessions,match_ops,match_roster,metric_events,join_requests,login_limits,operation_requests,audit_log,event_control RESTART IDENTITY CASCADE');
+ await db.query('TRUNCATE group_invites,telegram_groups,bot_ui_messages,bot_match_pins,site_sessions,site_accounts,site_challenges,teams,people,staff,fields,turbo_sessions,match_ops,match_roster,metric_events,join_requests,login_limits,operation_requests,audit_log,event_control RESTART IDENTITY CASCADE');
  await db.query('INSERT INTO event_control(id) VALUES(1)');
  await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES(1,'Admin','admin'),(2,'Leitung','lead'),(3,'Helfer','helper'),(4,'Helfer zwei','helper')");
  await db.query('UPDATE settings SET winner_team_id=NULL,tournament_finished=false,demo_enabled=false,logo=NULL');
@@ -120,7 +120,7 @@ test('bot role menus, real quick action path and stale draft rejection',async()=
  const f=await fixture();const sent=[];const bot={sendMessage:async(chat,text,options)=>{sent.push({chat,text,options});return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{},sendDocument:async()=>{}};
  const controller=createBotController(bot),q=(data,id=3)=>({id:key(),data,from:{id,first_name:'Helfer'},message:{chat:{id,type:'private'}}});
  await controller.onCallback(q('home'));assert.ok(!sent.at(-1).options.reply_markup.inline_keyboard.flat().some(b=>b.text==='Verwaltung'));
- await controller.onCallback(q('subject:'+f.game.id+':'+(await getMatch(f.game.id)).roster[0].id));assert.match(sent.at(-1).text,/Schnellaktionen/);
+ await controller.onCallback(q('subject:'+f.game.id+':'+(await getMatch(f.game.id)).roster[0].id));assert.match(sent.at(-1).text,/Alice/);assert.ok(sent.at(-1).options.reply_markup.inline_keyboard.some(row=>row[1]?.text==='-1'));
  await controller.onCallback(q('p:title'));assert.match(sent.at(-1).text,/Turnierleitung/);
  await controller.onCallback(q('p:title',2));const token=controller.drafts.get('2').nonce;
  await controller.onMessage({message_id:20,from:{id:2},chat:{id:2,type:'private'},text:'New title'});
@@ -536,7 +536,7 @@ test('Team bot completes the day wizard, advances rounds and saves without a sec
  const from={id:3},chat={id:3,type:'private'};
  const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
  await ctl.home(3,3);
- for(const label of ['▶ Jetzt spielen','Erweitert','Alice','Auswahl übernehmen','Bob','Auswahl übernehmen','Überspringen','Überspringen','Jetzt starten','Werte: Alice','Fehlwürfe +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
+ for(const label of ['▶ Jetzt spielen','Erweitert','Alice','Auswahl übernehmen','Bob','Auswahl übernehmen','Überspringen','Überspringen','Jetzt starten','Alice','Fehlwürfe +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
  assert.match(msg.text,/Sieger: Alice/);
  const m=(await db.query("SELECT * FROM match_ops WHERE status='finished'")).rows[0];assert.equal(m.current_round,2);
 });
@@ -779,4 +779,82 @@ test('Compose group pins reserve separate chat IDs and reject copied callbacks a
  }finally{await new Promise(r=>server.close(r));}
  const {groupState}=await import('../src/groups.js');const old=process.env.TELEGRAM_GROUP_ID;process.env.TELEGRAM_GROUP_ID='-5551';
  try{assert.equal((await groupState(-5551)).control_enabled,true);assert.equal(await groupState(-5552),null);}finally{if(old===undefined)delete process.env.TELEGRAM_GROUP_ID;else process.env.TELEGRAM_GROUP_ID=old;}
+});
+
+test('Live game controls have two player columns, targeted nonnegative corrections, confirmed cancellation and recovery',async()=>{
+ const {saveGame,today}=await import('../src/matchday.js');
+ const f=await fixture();await matchAction(1,f.game.id,'cancel',{reason:'Test'},key());
+ const {id}=await saveGame(3,{date:await today(),profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());
+ const m=await getMatch(id),sid=m.roster.find(r=>r.person_id===f.alice.id).id,other=m.roster.find(r=>r.person_id===f.bob.id).id;
+ let msg,seq=0;const alerts=[],ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return{message_id:++seq};},answerCallbackQuery:async(id,o)=>alerts.push(o),deleteMessage:async()=>{}});
+ const q=(data,id=3)=>({id:key(),from:{id},data,message:{chat:{id,type:'private'},message_id:seq}});
+ const rows=()=>msg.options.reply_markup.inline_keyboard;
+ const click=async label=>{const b=rows().flat().find(b=>matchesLabel(b.text,label));assert.ok(b,label);await ctl.onCallback(q(b.callback_data));};
+ await ctl.onCallback(q('match:'+id));assert.deepEqual(rows()[0].map(b=>b.text),['Gruppe A','Gruppe B']);assert.deepEqual(rows()[1].map(b=>b.text),['Alice','Bob']);
+ assert.ok(!rows().flat().some(b=>b.callback_data==='list:mine:0'));
+ assert.ok(rows().some(r=>r.some(b=>matchesLabel(b.text,'Pausieren'))&&r.some(b=>matchesLabel(b.text,'Spiel abbrechen'))));
+ assert.ok(rows().some(r=>r.some(b=>matchesLabel(b.text,'Problem melden'))&&r.some(b=>matchesLabel(b.text,'Gewinner melden'))));
+ await click('Alice');assert.ok(rows().some(r=>r[0].text.includes('Alice')&&matchesLabel(r[1].text,'Leer melden')));
+ await click('Treffer +1');await click('Fehlwürfe +1');
+ await ctl.onCallback(q(`metric:${id}:${sid}:hits:minus`));
+ let vals=await metricAction(3,id,other,'hits','add',key());assert.ok(vals);
+ const {metricValues}=await import('../src/operations.js');
+ vals=await metricValues(id);assert.equal(vals.find(v=>v.subject_id===sid&&v.metric==='hits').total,0);assert.equal(vals.find(v=>v.subject_id===sid&&v.metric==='misses').total,1);
+ await ctl.onCallback(q(`metric:${id}:${sid}:hits:minus`));assert.match(alerts.at(-1).text,/Kein positiver Wert/);
+ await click('Leer melden');await click('Leer zurücknehmen');assert.ok(!(await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='empty_round'));
+ await click('Runde weiter');assert.match(msg.text,/Alice/);assert.equal((await getMatch(id)).current_round,2);
+ await click('Spiel abbrechen');assert.equal((await getMatch(id)).status,'live');assert.match(msg.text,/7 Tage/);
+ await click('Verwerfen');assert.equal((await getMatch(id)).status,'live');
+ await click('Spiel abbrechen');await click('Abbruch bestätigen');assert.equal((await getMatch(id)).status,'cancelled');
+ assert.ok((await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='misses'));
+ assert.equal((await turboStats(null)).rows.length,0);
+ await click('Spiel wiederherstellen');await click('Wiederherstellen bestätigen');assert.equal((await getMatch(id)).status,'paused');
+ await click('Fortsetzen');assert.equal((await getMatch(id)).status,'live');
+ await matchAction(3,id,'cancel',{},key());await db.query("UPDATE match_ops SET cancelled_at=now()-interval '8 days' WHERE id=$1",[id]);await assert.rejects(()=>matchAction(3,id,'recover',{},key()),/Frist/);
+});
+
+test('Personal pins survive navigation and controller restart; only participants and helpers receive them',async()=>{
+ const f=await fixture(),sent=[],pinned=[],unpinned=[],deleted=[];let seq=0;
+ const bot={sendMessage:async(chat,text,options)=>{const message_id=++seq;sent.push({chat:String(chat),text,options,message_id});return {message_id};},pinChatMessage:async(chat,id,options)=>{assert.equal(options.disable_notification,true);pinned.push({chat:String(chat),id});},unpinChatMessage:async(chat,options)=>unpinned.push({chat:String(chat),id:options.message_id}),deleteMessage:async(chat,id)=>deleted.push(id),answerCallbackQuery:async()=>{}};
+ const ctl=createBotController(bot);await ctl.home(3,3);
+ assert.deepEqual(pinned.map(p=>p.chat).sort(),['2','3','4']);assert.ok(!pinned.some(p=>p.chat==='1'));
+ const shortcut=sent.find(x=>x.chat==='3'&&x.options.reply_markup.inline_keyboard[0][0].callback_data==='pinmatch:'+f.game.id);assert.ok(shortcut);
+ const ctl2=createBotController(bot);await ctl2.home(3,3);assert.equal(pinned.length,3);assert.ok(!deleted.includes(shortcut.message_id));
+ await ctl2.onCallback({id:key(),from:{id:3},data:'pinmatch:'+f.game.id,message:{chat:{id:3,type:'private'},message_id:shortcut.message_id}});
+ assert.ok(!deleted.includes(shortcut.message_id));
+ await matchAction(2,f.game.id,'cancel',{},key());await ctl2.refreshPins();assert.equal(unpinned.length,3);
+ assert.equal((await db.query('SELECT count(*)::int n FROM bot_match_pins')).rows[0].n,0);
+});
+
+test('Recovery never overrides a conflicting game and other Turbo members cannot cancel someone else’s game',async()=>{
+ const f=await fixture();await matchAction(1,f.game.id,'cancel',{},key());
+ const {saveGame,today}=await import('../src/matchday.js');
+ const {id}=await saveGame(3,{date:await today(),profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());
+ await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES(99,'Unbeteiligt','helper')");
+ await assert.rejects(()=>matchAction(99,id,'cancel',{},key()),/Beteiligte/);
+ await matchAction(3,id,'cancel',{},key());
+ const another=await saveGame(4,{date:await today(),profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());assert.ok(another.id);
+ await assert.rejects(()=>matchAction(3,id,'recover',{},key()),/bereits/);
+});
+
+test('Pinned shortcut survives gateway callback expiry and is bound to the private chat and originating instance',async()=>{
+ const {parseInstances,createGateway}=await import('../src/gateway.js');
+ const instances=parseInstances(JSON.stringify([{id:'one',name:'Eins',url:'http://one:3000',secret:'a'.repeat(48)},{id:'two',name:'Zwei',url:'http://two:3000',secret:'b'.repeat(48)}]));
+ const forwarded=[],calls=[];let sent;
+ const bot={sendMessage:async(...a)=>{sent=a;return {message_id:7};},pinChatMessage:async(...a)=>{calls.push(a);return true;},unpinChatMessage:async(...a)=>{calls.push(a);return true;},answerCallbackQuery:async()=>{}};
+ const gateway=await createGateway({bot,pool:db,instances,request:async(url,options)=>{forwarded.push({url,...JSON.parse(options.body)});return {ok:true,json:async()=>({})};}});
+ const server=gateway.app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ try{
+  const rpc=(method,args)=>fetch('http://127.0.0.1:'+server.address().port+'/rpc/one',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+instances[0].secret},body:JSON.stringify({method,args})});
+  assert.equal((await rpc('sendMessage',[3,'Spiel',{reply_markup:{inline_keyboard:[[{text:'Öffnen',callback_data:'pinmatch:12'}]]}}])).status,200);
+  const token=sent[2].reply_markup.inline_keyboard[0][0].callback_data;assert.ok(token.startsWith('p:one:12:'));assert.ok(Buffer.byteLength(token)<=64);
+  assert.equal((await rpc('pinChatMessage',[3,7,{disable_notification:true}])).status,200);
+  await db.query("UPDATE gateway_callbacks SET expires_at=now()-interval '2 days'");
+  await gateway.onCallback({id:key(),from:{id:3},message:{chat:{id:3,type:'private'}},data:'select:two'});
+  await gateway.onCallback({id:key(),from:{id:3},message:{chat:{id:3,type:'private'}},data:token});
+  assert.match(forwarded.at(-1).url,/one/);assert.equal(forwarded.at(-1).payload.data,'pinmatch:12');
+  const before=forwarded.length;for(const [id,chat,data] of [[4,{id:4,type:'private'},token],[3,{id:-1,type:'group'},token],[3,{id:3,type:'private'},token.slice(0,-1)+(token.endsWith('0')?'1':'0')]])await gateway.onCallback({id:key(),from:{id},message:{chat},data});
+  assert.equal(forwarded.length,before);
+  assert.equal((await rpc('unpinChatMessage',[3,{message_id:7}])).status,200);assert.equal(calls.length,2);
+ }finally{await new Promise(r=>server.close(r));}
 });

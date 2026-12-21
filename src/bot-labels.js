@@ -1,8 +1,8 @@
 // One symbol per action; names and callback data remain unchanged.
 const groups = {
   '🏠': ['Übersicht öffnen','Übersicht'],
-  '▶️': ['Jetzt starten','Spiel starten','Spiel fortsetzen','Spielbetrieb','Laufend','Dialog fortsetzen'],
-  '⏸️': ['Spiel pausieren','Jetzt schließen und Spiel pausieren'],
+  '▶️': ['Jetzt starten','Spiel starten','Fortsetzen','Spiel fortsetzen','Spielbetrieb','Laufend','Dialog fortsetzen'],
+  '⏸️': ['Pausieren','Spiel pausieren','Jetzt schließen und Spiel pausieren'],
   '🏆': ['Jahresrangliste','Jahreswertung','Rangliste','Gewinner melden','K.-o.-Phase','K.-o.-Phase vorbereiten','Turnier','Turnier verwalten'],
   '📊': ['Statistik','Turbo-Statistik','Wertung & Metriken','Wertung einstellen','Standard','Tiebreaker Jahreswertung','Mindestspiele Jahreswertung'],
   '📅': ['Spieltage','Alle Spieltage','Letzte Spieltage','Spielplan','Spielplan & Rangliste','Spielplan & Tabellen','Sitzungen','Meine Spiele','Meine','Gruppen & Spielplan','Gruppenspiele erzeugen'],
@@ -13,10 +13,10 @@ const groups = {
   '✅': ['Speichern','Spieler speichern','Ergebnis speichern','Auswahl übernehmen','Regelwerk übernehmen','Vorbelegung übernehmen','Ergebnis freigeben','Zuweisung bestätigen','Schließung bestätigen','Geprüfte Einträge übernehmen','MCP-Zugriff bestätigen','Meine Browser-Anmeldung bestätigen','Abgeschlossen'],
   '↩️': ['Zurück','Zurückgeben','Letzte eigene Eingabe zurücknehmen'],
   '⏭️': ['Überspringen'],
-  '❌': ['Abbrechen','Ablehnen','Verwerfen','Verwerfen und Übersicht öffnen','Spiel absagen','Ungespielten Plan verwerfen'],
+  '❌': ['Abbrechen','Ablehnen','Verwerfen','Verwerfen und Übersicht öffnen','Spiel abbrechen','Abbruch bestätigen','Spiel absagen','Abgebrochen','Ungespielten Plan verwerfen'],
   '🔐': ['Als Helfer anmelden','Beitrittsanfragen','Anmeldearten kombinieren','Seitenpasswort ändern','Veranstaltungspasswort','Passwortkonto anlegen / ändern','Telegram-ID freigeben','Fortsetzung sperren','Zugang entziehen','Alle Website-Sitzungen widerrufen','Öffentliche Bereiche'],
   '🔗': ['Teammitglied einladen','Gruppe verbinden','Mit Teilnehmerprofil verknüpfen','Link widerrufen'],
-  '🔄': ['Revanche','Weitere Runde','Runde weiter','Automatisch einteilen','Feld wechseln','Gruppe ändern','Nächstes Spiel vorschlagen','Besetzung als Vorlage'],
+  '🔄': ['Revanche','Weitere Runde','Runde weiter','Runde zurück','Spiel wiederherstellen','Wiederherstellen bestätigen','Automatisch einteilen','Feld wechseln','Gruppe ändern','Nächstes Spiel vorschlagen','Besetzung als Vorlage'],
   '📝': ['Korrigieren','Gewinner korrigieren','Sieger korrigieren','Ergebnis reparieren','Daten bearbeiten','Name ändern','Feld umbenennen','Titel','Beschreibung','Spiel nachtragen'],
   '📥': ['Importentwürfe','Mehrere importieren','Personen gesammelt importieren','Teams mit Spielernamen importieren'],
   '📄': ['PDF','Turnier-PDF','Regelwerk-PDF','Regelwerk','Einfach'],
@@ -42,7 +42,7 @@ const already = /^[\p{Extended_Pictographic}\p{Emoji_Presentation}]/u;
 export function buttonLabel(text,data=''){
   const label=String(text);
   // Dynamic person/team choices must not acquire an icon based on their names.
-  if(already.test(label)||/^(form:pick:|report_preview:|person:|team:|assign_check:|pickhelper:)/.test(data))return [...label].slice(0,60).join('');
+  if(label==='-1'||data==='noop'||already.test(label)||/^(subject:|form:pick:|report_preview:|person:|team:|assign_check:|pickhelper:)/.test(data))return [...label].slice(0,60).join('');
   const metric=data.startsWith('metric:')?data.split(':'):null;
   const symbol=labels.get(label)||
     (label.startsWith('Freigaben (')?'✅':label.startsWith('Laufende Spiele (')?'▶️':label.startsWith('Werte: ')?'📊':label.startsWith('Import #')?'📥':
