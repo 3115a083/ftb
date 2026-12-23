@@ -188,3 +188,4 @@ CREATE TABLE IF NOT EXISTS bot_match_pins (
 ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS live_message bigint;
 ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS live_body text;
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS notify_games boolean NOT NULL DEFAULT true;
+ALTER TABLE bot_match_pins ADD COLUMN IF NOT EXISTS live_widget boolean NOT NULL DEFAULT false;

@@ -1,4 +1,4 @@
-import {inlineLinks,summary} from './extras.js';
+import {inlineLinks,summary,pinCard} from './extras.js';
 import {topics} from './topics.js';
 import {verifyTelegram} from './telegram-auth.js';
 import {imageBytes} from './media.js';
@@ -9,7 +9,7 @@ import express from 'express';
 import pg from 'pg';
 import TelegramBot from 'node-telegram-bot-api';
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const METHODS=new Set(['summary','ensureTopic','verifyMini','sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe','pinChatMessage','unpinChatMessage']);
+const METHODS=new Set(['pinCard','updateCard','summary','ensureTopic','verifyMini','sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe','pinChatMessage','unpinChatMessage']);
 export function parseInstances(raw){
  let values;try{values=JSON.parse(raw||'[]');}catch{throw Error('GATEWAY_INSTANCES enthält ungültiges JSON.');}if(!Array.isArray(values)||!values.length||values.length>30)throw Error('1 bis 30 Instanzen konfigurieren.');
  const ids=new Set(),secrets=new Set(),groups=new Set();for(const x of values){if(!/^[a-z0-9-]{1,12}$/.test(x.id)||ids.has(x.id)||typeof x.name!=='string'||x.name.length>80||!x.name||typeof x.secret!=='string'||x.secret.length<32||secrets.has(x.secret))throw Error('Ungültige oder doppelte Instanzkennung/Zugangsdaten.');const u=new URL(x.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('Ungültige Instanzadresse.');x.url=u.origin;ids.add(x.id);secrets.add(x.secret);if(x.groupChatId){x.groupChatId=String(x.groupChatId);if(!/^-[1-9]\d{0,15}$/.test(x.groupChatId)||groups.has(x.groupChatId))throw Error('Ungültige oder doppelte Telegram-Gruppen-ID.');groups.add(x.groupChatId);}}
@@ -50,6 +50,15 @@ export async function createGateway({bot,pool,instances,request=fetch}){
      await threads.ensure(args[0],destination,('🔐 '+instance.name+' · Sicherheit').slice(0,120),false);
     }
     args[2]=await threads.route(args[0],destination,args[2]);
+   }
+   if(method==='pinCard'){
+    const options=await threads.route(args[0],instance.id,await keyboard(args[2],instance,args[0]));
+    return res.json({result:await pinCard(bot,args[0],args[1],options)});
+   }
+   if(method==='updateCard'){
+    if(!(Number(args[0])>0)||!Number.isSafeInteger(args[1])||Buffer.byteLength(args[2])>1024)return res.sendStatus(400);
+    await bot._form('editMessageWidgetData',{chat_id:args[0],message_id:args[1],chat_data:args[2]});
+    return res.json({result:true});
    }
    if(method==='summary')return res.json({result:await summary(bot,args[0],args[1],await threads.route(args[0],instance.id,{}))});
    if(method==='verifyMini')return res.json({result:verifyTelegram(args[0],process.env.TELEGRAM_BOT_TOKEN)});
@@ -161,7 +170,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const queues=new Map(),counts=new Map();const enqueue=(type,payload)=>{const key=String(payload.from?.id||'');if((counts.get(key)||0)>=10||queues.size>=1000&&!queues.has(key))return;counts.set(key,(counts.get(key)||0)+1);const task=(queues.get(key)||Promise.resolve()).then(()=>gateway[type](payload)).catch(()=>{});queues.set(key,task);void task.finally(()=>{counts.set(key,counts.get(key)-1);if(!counts.get(key))counts.delete(key);if(queues.get(key)===task)queues.delete(key);});};
  bot.on('message',m=>enqueue('onMessage',m));bot.on('callback_query',q=>enqueue('onCallback',q));bot.on('polling_error',()=>console.error('Telegram-Verbindung fehlgeschlagen.'));
  await bot.setMyCommands([{command:'start',description:'Aktuelle Instanz öffnen'},{command:'instanzen',description:'Instanz auswählen'},{command:'spiele',description:'Meine Spiele'},{command:'verwaltung',description:'Verwaltung'},{command:'abbrechen',description:'Dialog abbrechen'}]);
- if(process.env.FTB_TOPICS==='1')await bot._form('setMySettings',{has_topics_enabled:true,allows_users_to_create_topics:false,has_topic_sidebar:true});
+ if(process.env.FTB_TOPICS==='1')try{
+  await bot._form('setMySettings',{has_topics_enabled:true,allows_users_to_create_topics:false,has_topic_sidebar:true});
+ }catch{process.env.FTB_TOPICS='0';console.warn('Themenmodus nicht verfügbar. Bitte BotFather und Bot API prüfen.')}
  inlineLinks(bot);await bot.startPolling();
  const server=gateway.app.listen(Number(process.env.PORT||3000),'0.0.0.0');process.on('SIGTERM',async()=>{await bot.stopPolling({cancel:true});server.close();await pool.end();});
 }

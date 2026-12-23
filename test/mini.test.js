@@ -42,3 +42,13 @@ test('App sessions and topics enforce actor, scope, revision and revocation',asy
  assert.equal((await post({revision,action},token)).status,403);
  }finally{server.close();await stop()}
 });
+test('Widget uses fixed HTML with a plain message fallback',async()=>{
+ const {pinCard}=await import('../src/extras.js');
+ const prev=process.env.FTB_MODERN;process.env.FTB_MODERN='1';
+ try{
+ const bot={_form:async(method,args)=>{assert.equal(method,'sendWidget');assert.ok(!args.html.includes('fake-player'));assert.equal(args.chat_data,'fake-player');return {message_id:7}},sendMessage:async()=>({message_id:8})};
+ assert.equal((await pinCard(bot,1,'fake-player',{})).liveWidget,true);
+ bot._form=async()=>{throw Error()};
+ assert.equal((await pinCard(bot,1,'plain',{})).message_id,8);
+ }finally{if(prev===undefined)delete process.env.FTB_MODERN;else process.env.FTB_MODERN=prev}
+});

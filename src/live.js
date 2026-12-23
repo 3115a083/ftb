@@ -33,10 +33,24 @@ export async function liveCard(bot,username,chat,manual=false){
 }
 export function listenLive(bot,username){
  let timer,dirty=false;
- events.on('match',()=>{
+ const changed=new Set();
+ events.on('match',id=>{
+  if(id)changed.add(id);
   if(timer){dirty=true;return;}
   timer=setTimeout(async()=>{
-   try{for(const g of (await db.query('SELECT chat_id FROM telegram_groups WHERE updates')).rows)await liveCard(bot,username,g.chat_id).catch(()=>console.warn('Live-Anzeige nicht erreichbar. /live erneut senden.'))}
+   try{
+    const ids=[...changed];changed.clear();
+    if(bot.updateCard&&ids.length){
+     const {pinText,pinActive}=await import('./match-pins.js');
+     for(const mid of ids){
+      const pins=(await db.query("SELECT p.chat_id,p.message_id FROM bot_match_pins p JOIN staff s ON s.telegram_id=p.chat_id WHERE p.match_id=$1 AND p.live_widget AND s.role<>'revoked' AND s.notify_games",[mid])).rows;
+      if(!pins.length)continue;
+      const m=await getMatch(mid);if(!pinActive(m))continue;
+      const body=await pinText(m);
+      await Promise.allSettled(pins.map(p=>bot.updateCard(String(p.chat_id),Number(p.message_id),body)));
+     }
+    }
+    for(const g of (await db.query('SELECT chat_id FROM telegram_groups WHERE updates')).rows)await liveCard(bot,username,g.chat_id).catch(()=>console.warn('Live-Anzeige nicht erreichbar. /live erneut senden.'))}
    catch{console.warn('Live-Aktualisierung fehlgeschlagen.')}finally{timer=null;if(dirty){dirty=false;events.emit('match')}}
   },1600);timer.unref();
  });
