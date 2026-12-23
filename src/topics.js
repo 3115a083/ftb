@@ -16,8 +16,8 @@ export async function topics(pool,bot,instances){
     await pool.query('UPDATE ftb_topics SET title=$3 WHERE chat=$1 AND instance=$2',[chat,id,title]);
    }
    if(id.startsWith('auth:'))return;
-   const commands=['start','instanzen','spiele','abbrechen',...(lead?['verwaltung']:[])];
-   await bot.setMyCommands(commands.map(command=>({command,description:({start:'Übersicht',instanzen:'Instanzen',spiele:'Meine Spiele',abbrechen:'Dialog verwerfen',verwaltung:'Verwaltung'})[command]})),{scope:JSON.stringify({type:'chat',chat_id:chat})});
+   const commands=['start','instanzen','live','statistik','spiele','abbrechen',...(lead?['verwaltung']:[])];
+   await bot.setMyCommands(commands.map(command=>({command,description:({start:'Übersicht',instanzen:'Instanzen',live:'Laufende Spiele',statistik:'Freigegebene Ergebnisse',spiele:'Meine Spiele',abbrechen:'Dialog verwerfen',verwaltung:'Verwaltung'})[command]})),{scope:JSON.stringify({type:'chat',chat_id:chat})});
   })();
   pending.set(k,job);try{await job}finally{pending.delete(k)}
  }

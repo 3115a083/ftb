@@ -21,6 +21,7 @@ export async function createGateway({bot,pool,instances,request=fetch}){
  CREATE TABLE IF NOT EXISTS gateway_callbacks(token text PRIMARY KEY,actor_id bigint NOT NULL,instance_id text NOT NULL,data text NOT NULL,expires_at timestamptz NOT NULL);
  CREATE INDEX IF NOT EXISTS gateway_callback_expiry ON gateway_callbacks(expires_at);`);
  const threads=await topics(pool,bot,instances);
+ let botName;
  const app=express();app.disable('x-powered-by');app.use(express.json({limit:'12mb'}));
  async function keyboard(options,instance,chat){
   if(!options?.reply_markup?.inline_keyboard)return options;
@@ -73,6 +74,9 @@ export async function createGateway({bot,pool,instances,request=fetch}){
    if(method==='sendDocument'){if(!args[1]?.ftbBuffer||typeof args[1].ftbBuffer!=='string')return res.sendStatus(400);args[1]=Buffer.from(args[1].ftbBuffer,'base64');if(args[1].length>8*1024*1024)return res.sendStatus(413);}
    let result;
    try{result=await bot[method](...args)}catch(e){
+    const reason=e.response?.body?.description||'';
+    if(method==='editMessageText'&&/message is not modified/i.test(reason))return res.json({result:true});
+    if(method==='editMessageText'&&/message to edit not found|message can.t be edited/i.test(reason))return res.json({result:{missing:true}});
     if(method!=='sendMessage'||!args[2]?.message_thread_id||Number(args[0])<=0||!/message thread not found/i.test(e.response?.body?.description||''))throw e;
     const old=(await pool.query('DELETE FROM ftb_topics WHERE chat=$1 AND thread=$2 RETURNING instance,title',[args[0],args[2].message_thread_id])).rows[0];
     if(!old)throw e;
@@ -82,10 +86,15 @@ export async function createGateway({bot,pool,instances,request=fetch}){
    res.json({result});
   }catch{res.status(502).json({error:'Telegram-Aktion fehlgeschlagen.'});}
  });
- async function select(chat){return bot.sendMessage(chat,'🔀 Welche Instanz möchtest du bedienen?',{reply_markup:{inline_keyboard:instances.map(x=>[{text:x.name,callback_data:'select:'+x.id}])}});}
+ async function select(chat,action="start"){return bot.sendMessage(chat,'🔀 Welche Instanz möchtest du bedienen?',{reply_markup:{inline_keyboard:instances.map(x=>[{text:x.name,callback_data:'select:'+x.id+(action==='start'?'':':'+action)}])}});}
  async function forward(instance,type,payload){const response=await request(instance.url+'/internal/update',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+instance.secret},body:JSON.stringify({type,payload}),signal:AbortSignal.timeout(120000)});if(!response.ok)throw Error('Instanz nicht erreichbar.');return typeof response.json==='function'?response.json():{};}
  async function handle(type,payload){
   const msg=type==='message'?payload:payload.message;const user=payload.from;if(!user?.id)return;
+  const addressed=type==='message'&&/^\/(?:live|statistik)@(\w+)/.exec(payload.text||'')?.[1];
+  if(addressed&&bot.getMe){
+   botName||=(await bot.getMe()).username;
+   if(addressed.toLowerCase()!==botName.toLowerCase())return;
+  }
   if(['group','supergroup'].includes(msg?.chat?.type)){
    if(type==='message'&&!/^\/(?:ftb_verbinden|ftb_trennen|live|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
    const chat=String(msg.chat.id),pinned=instances.find(x=>String(x.groupChatId||'')===chat);
@@ -103,8 +112,10 @@ export async function createGateway({bot,pool,instances,request=fetch}){
    }
    if(type!=='message'||!/^\/(?:ftb_verbinden|ftb_trennen|live|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
    const bind=/^\/ftb_verbinden(?:@\w+)?\s+([a-z0-9-]{1,12})\s+[a-f0-9]{36}$/.exec(payload.text||'');
-   const instance=instances.find(x=>x.id===(bind?.[1]||current));if(!instance)return;
-   if(thread&&pinned)return;
+   const instance=instances.find(x=>x.id===(bind?.[1]||current));if(!instance||thread&&pinned){
+    if(/^\/(live|statistik)(?:@\w+)?(?:\s|$)/.test(payload.text))return bot.sendMessage(chat,'Diese Gruppe oder dieses Thema ist nicht verbunden.',thread?{message_thread_id:thread}:{});
+    return;
+   }
    if(bind&&((thread&&(await pool.query('SELECT 1 FROM gateway_groups WHERE chat_id=$1 AND instance_id=$2',[chat,instance.id])).rowCount)||(!thread&&await threads.find(chat,instance.id))))return bot.sendMessage(chat,'Bitte zuerst die bisherige Verbindung trennen.');
    if(thread&&bind&&(await threads.find(chat,instance.id))?.thread && current!==instance.id)return;
    if((current&&bind&&bind[1]!==current)||(instance.groupChatId&&String(instance.groupChatId)!==chat))return bot.sendMessage(msg.chat.id,'⚠️ Zuerst bisherige Instanz trennen. Per Compose festgelegte Gruppen in der Konfiguration ändern.');
@@ -115,15 +126,16 @@ export async function createGateway({bot,pool,instances,request=fetch}){
   }
   if(msg?.chat?.type!=='private')return;
   const chat=msg.chat.id;try{
+   if(String(chat)!==String(user.id))return;
    if(msg.forum_topic_created||msg.forum_topic_edited)return;
    const thread=process.env.FTB_TOPICS==='1'&&msg.message_thread_id;
    const topic=thread&&await threads.target(chat,thread);const mapped=topic&&topic.replace(/^auth:/, '');
    if(thread&&!mapped)return select(chat);
    if(topic&&topic.startsWith('auth:')&&type==='message'&&!/^\/(importe|mcp_widerrufen|instanzen|start)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return select(chat);
    if(type==='message'&&/^\/instanzen(?:@\w+)?(?:\s|$)/.test(payload.text||''))return select(chat);
-   if(type==='callback'&&/^select:[a-z0-9-]{1,12}$/.test(payload.data||'')){
-    const instance=instances.find(x=>x.id===payload.data.slice(7));if(!instance)return;await bot.answerCallbackQuery(payload.id).catch(()=>{});await pool.query('INSERT INTO gateway_selection(actor_id,instance_id) VALUES($1,$2) ON CONFLICT(actor_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[String(user.id),instance.id]);
-    return forward(instance,'message',{...msg,from:user,text:'/start'});
+   if(type==='callback'&&/^select:[a-z0-9-]{1,12}(?::(?:live|statistik))?$/.test(payload.data||'')){
+    const instance=instances.find(x=>x.id===payload.data.split(':')[1]);if(!instance||mapped&&instance.id!==mapped)return;await bot.answerCallbackQuery(payload.id).catch(()=>{});await pool.query('INSERT INTO gateway_selection(actor_id,instance_id) VALUES($1,$2) ON CONFLICT(actor_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[String(user.id),instance.id]);
+    return forward(instance,'message',{...msg,from:user,message_id:undefined,text:'/'+(payload.data.split(':')[2]||'start')});
    }
    let instance;
    if(type==='callback'){
@@ -143,7 +155,7 @@ export async function createGateway({bot,pool,instances,request=fetch}){
     const selected=login?login[1]:mapped||(await pool.query('SELECT instance_id FROM gateway_selection WHERE actor_id=$1',[String(user.id)])).rows[0]?.instance_id;
     instance=instances.find(x=>x.id===selected);
    }
-   if(!instance)return select(chat);if(mapped&&type==='callback'&&instance.id!==mapped)return;
+   if(!instance)return select(chat,/^\/(live|statistik)(?:@\w+)?$/.exec(payload.text||"")?.[1]);if(mapped&&type==='callback'&&instance.id!==mapped)return;
    if(type==='message'&&/^\/start(?:@\w+)? team_/.test(payload.text||''))await pool.query('INSERT INTO gateway_selection(actor_id,instance_id) VALUES($1,$2) ON CONFLICT(actor_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[String(user.id),instance.id]);
    return await forward(instance,type,payload);
   }catch{await bot.sendMessage(chat,'⚠️ Instanz derzeit nicht erreichbar. Bitte später erneut versuchen.').catch(()=>{});}
@@ -169,7 +181,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  // One queue per user also keeps instance switches and forwarded forms in order.
  const queues=new Map(),counts=new Map();const enqueue=(type,payload)=>{const key=String(payload.from?.id||'');if((counts.get(key)||0)>=10||queues.size>=1000&&!queues.has(key))return;counts.set(key,(counts.get(key)||0)+1);const task=(queues.get(key)||Promise.resolve()).then(()=>gateway[type](payload)).catch(()=>{});queues.set(key,task);void task.finally(()=>{counts.set(key,counts.get(key)-1);if(!counts.get(key))counts.delete(key);if(queues.get(key)===task)queues.delete(key);});};
  bot.on('message',m=>enqueue('onMessage',m));bot.on('callback_query',q=>enqueue('onCallback',q));bot.on('polling_error',()=>console.error('Telegram-Verbindung fehlgeschlagen.'));
- await bot.setMyCommands([{command:'start',description:'Aktuelle Instanz öffnen'},{command:'instanzen',description:'Instanz auswählen'},{command:'spiele',description:'Meine Spiele'},{command:'verwaltung',description:'Verwaltung'},{command:'abbrechen',description:'Dialog abbrechen'}]);
+ await bot.setMyCommands([{command:'live',description:'Laufende Spiele'},{command:'statistik',description:'Freigegebene Ergebnisse'},{command:'start',description:'Aktuelle Instanz öffnen'},{command:'instanzen',description:'Instanz auswählen'},{command:'spiele',description:'Meine Spiele'},{command:'verwaltung',description:'Verwaltung'},{command:'abbrechen',description:'Dialog abbrechen'}]);
  if(process.env.FTB_TOPICS==='1')try{
   await bot._form('setMySettings',{has_topics_enabled:true,allows_users_to_create_topics:false,has_topic_sidebar:true});
  }catch{process.env.FTB_TOPICS='0';console.warn('Themenmodus nicht verfügbar. Bitte BotFather und Bot API prüfen.')}

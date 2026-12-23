@@ -150,8 +150,8 @@ export async function statisticsPdf(stats) {
   header();
   for(const [index,row] of [...stats.rows,stats.guests].entries()){
    if(d.y> d.page.height-90){d.addPage();header();}
-   const y=d.y,height=44,name=row.name+(row.is_guest?' (Einsätze)':row.qualified?'':` (${row.played}/${stats.session.min_games}, ungewertet)`);
-   const cells=[row.place??'-',name,row.played,row.wins,row.is_guest||row.win_rate==null?'-':(row.win_rate*100).toFixed(1)+'%',...keys.map(k=>row.metrics[k]==null?'-':Number(row.metrics[k].toFixed(2)))];
+   const y=d.y,height=44,name=row.name+(row.historical?' (inkl. Altbilanz)':'')+(row.is_guest?' (Einsätze)':row.qualified?'':` (${row.played}/${stats.session.min_games}, ungewertet)`);
+   const cells=[row.place??'-',name,row.played,row.wins,row.is_guest||row.win_rate==null?'-':(row.win_rate*100).toFixed(1)+'%',...keys.map(k=>row.metrics[k]==null?'-':Number(row.metrics[k].toFixed(2))+" (n="+row.measured[k]+")")];
    let x=36;
    for(let i=0;i<columns.length;i++){const col=columns[i];d.rect(x,y,col.width,height).fill(row.is_guest?'#e6efe9':index%2?'#f3f6f8':'#ffffff');d.font(face).fontSize(9).fillColor('#17202a').text(String(cells[i]),x+5,y+8,{width:col.width-10,height:height-12});x+=col.width;}
    d.y=y+height;
