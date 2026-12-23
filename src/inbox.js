@@ -48,13 +48,16 @@ export async function acceptBatch(client,bot,updates,box){
  if(!updates.length)return;
  await client.query('BEGIN');
  try{
-  let next=0;
+  let next=0;const rows=[];
   for(const u of updates){
    if(!Number.isSafeInteger(u.update_id)||u.update_id<0)throw Error('Ungültige Update-ID');
    next=Math.max(next,u.update_id+1);
    const item=minimal(u);if(!item)continue;
-   await client.query('INSERT INTO tg_inbox(bot,uid,lane,payload) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[bot,u.update_id,item.lane,box.seal(item,bot+':'+u.update_id)]);
+   rows.push({uid:u.update_id,lane:item.lane,payload:box.seal(item,bot+':'+u.update_id)});
   }
+  if(rows.length)await client.query(`INSERT INTO tg_inbox(bot,uid,lane,payload)
+   SELECT $1,uid,lane,payload FROM jsonb_to_recordset($2::jsonb) AS x(uid bigint,lane bigint,payload text)
+   ON CONFLICT DO NOTHING`,[bot,JSON.stringify(rows)]);
   await client.query('INSERT INTO tg_cursor(bot,next_id) VALUES($1,$2) ON CONFLICT(bot) DO UPDATE SET next_id=excluded.next_id,updated=now()',[bot,next]);
   await client.query('COMMIT');return next;
  }catch(e){await client.query('ROLLBACK');throw e}

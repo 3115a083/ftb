@@ -38,6 +38,7 @@ const sideName=(m,side)=>m.roster.filter(x=>x.side===side).map(x=>x.name).join('
 const title=m=>`${sideName(m,'A')} gegen ${sideName(m,'B')}`;
 const pagination=(prefix,page,total)=>[...(page>0?[[button('Vorherige',prefix+':'+(page-1))]]:[]),...((page+1)*8<total?[[button('Weitere',prefix+':'+(page+1))]]:[])];
 const clipped=s=>String(s).length>45?String(s).slice(0,42)+'...':String(s);
+const retryableDatabaseError=e=>/^(08|40|53|57P|55P03|ECONN|ETIMEDOUT)/.test(e.code||'')||/^(Connection terminated|timeout exceeded when trying to connect)/i.test(e.message||'');
 const privateMessage=m=>m?.chat?.type==='private'&&m.from?.id;
 const groupChat=chat=>String(chat).startsWith('-');
 const groupAction=data=>/^(?:home|abort|noop|overview|annual|list:(?:mine|active|pending|planned|finished|cancelled|all):\d+|match:\d+|subject:\d+:\d+|zeros:\d+:\d+|metric:.*|winner:\d+|report(?:_preview)?:.*|approve:.*|do:(?:start|pause|resume):.*|problem:\d+|fields|(?:field|field_confirm|field_do|suggest|assign|move|pickhelper|helper|assign_check|assign_do|move_do|more|lock|coordinator|cancel|recover|correct|return|classic_guests):.*|form:.*|day:(?:live|past|history|detail:\d+|play:.*|again:\d+|correct:\d+))$/.test(data);
@@ -230,7 +231,7 @@ export function createBotController(bot,{username}={}){
   }
   if(p[0]==='metric'){
    try{await metricAction(id,num(p[1]),num(p[2]),p[3],p[4],'callback:'+q.id);}
-   catch(e){await bot.answerCallbackQuery(q.id,{text:e.code||e.response||e instanceof TypeError?'Aktion fehlgeschlagen.':String(e.message).slice(0,180)}).catch(()=>{});return;}
+   catch(e){if(retryableDatabaseError(e))throw e;await bot.answerCallbackQuery(q.id,{text:e.code||e.response||e instanceof TypeError?'Aktion fehlgeschlagen.':String(e.message).slice(0,180)}).catch(()=>{});return;}
    await bot.answerCallbackQuery(q.id).catch(()=>{});return showMatch(chat,id,num(p[1]),num(p[2]),m.message_id);
   }
   if(p[0]==='winner'){
@@ -433,7 +434,7 @@ export function createBotController(bot,{username}={}){
   if(query&&(privateMessage(m)||isGroup(m.chat))){
    if(query[2]&&username&&query[2].toLowerCase()!==username.toLowerCase())return;
    const chat=m.chat.id,options=m.message_thread_id?{message_thread_id:m.message_thread_id}:{};
-   const reply=async text=>bot.sendMessage(chat,await telegramHeading(text),options);
+   const reply=async text=>sendPlain(bot,chat,await telegramHeading(text),options);
    try{
     if(isGroup(m.chat)){
      if(!await groupState(chat))return reply('Diese Gruppe ist nicht verbunden.');
@@ -445,7 +446,7 @@ export function createBotController(bot,{username}={}){
      if(!pair)return reply('Beispiel: /statistik year=all from=2026-01-01 to=2026-06-30');
      filter[pair[1]]=pair[2];
     }
-    return await reply((await groupStatistics(filter)).slice(0,3800));
+    return await reply(await groupStatistics(filter));
    }catch{return reply('Abruf fehlgeschlagen. Prüfe Zeitraum und Sitzung oder versuche es später erneut.').catch(()=>{});}
   }
   if(isGroup(m.chat)){
@@ -484,7 +485,7 @@ Nur bestätigen, wenn du diese Anmeldung selbst gestartet hast und der Code übe
   return accept(chat,id,m);
  }
  async function safe(fn,update){try{return await fn(update);}catch(e){
-  if(/^(08|40|53|57P|55P03|ECONN|ETIMEDOUT)/.test(e.code||'')&&!bot.mini)throw e;
+  if(retryableDatabaseError(e)&&!bot.mini)throw e;
   // Telegram errors may include token-bearing request URLs. Never log raw errors.
   const chat=update.message?.chat?.id||update.chat?.id;
   if(chat&&isGroup(update.message?.chat||update.chat))return bot.sendMessage(chat,await telegramHeading('⚠️ '+(e.code||e.response||e instanceof TypeError?'Aktion fehlgeschlagen.':String(e.message).slice(0,300)))).catch(()=>{});

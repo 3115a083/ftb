@@ -1,3 +1,4 @@
+import {metricValues} from "../src/operations.js";
 import test,{before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import { database } from './harness.js';
@@ -997,4 +998,18 @@ test('admin demotion invalidates grants even after renewed promotion',async()=>{
  await changeRole(2,1,'admin',key());
  assert.equal((await db.query("SELECT 1 FROM mcp_grants WHERE client_id='demotion'")).rowCount,0);
  assert.equal((await actor(1)).auth_epoch,2);
+});
+test('a transient metric failure returns to the worker and replay counts once',async()=>{
+ const {game,alice}=await fixture(),match=await getMatch(game.id);
+ const subject=match.roster.find(x=>x.person_id===alice.id);
+ const bot=createBotController({answerCallbackQuery:async()=>{},sendMessage:async()=>{},editMessageText:async()=>{}});
+ const q={id:key(),from:{id:3},message:{chat:{id:3,type:'private'},message_id:7},data:'metric:'+game.id+':'+subject.id+':hits:add'};
+ const original=db.connect;
+ db.connect=async function(...args){
+  if(typeof args[0]==='function')return original.apply(db,args);
+  throw Object.assign(Error('synthetic serialization failure'),{code:'40001'});
+ };
+ try{await assert.rejects(bot.onCallback(q),{code:'40001'})}finally{db.connect=original}
+ await bot.onCallback(q);await bot.onCallback(q);
+ assert.equal((await metricValues(game.id)).find(x=>x.metric==='hits').total,1);
 });
