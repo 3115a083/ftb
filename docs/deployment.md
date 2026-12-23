@@ -123,3 +123,21 @@ docker compose -f compose.deploy.yaml -f compose.local.yaml up --build -d --wait
 - Eigene laufende, pausierte oder in Korrektur befindliche Spiele stehen oben im Menü. Verknüpfte Spieler, zugewiesene Helfer und Rundenzähler bekommen zusätzlich eine eigene, stumm angepinnte Telegram-Nachricht mit dauerhaftem Öffnen-Button. Beim regulären Abschluss oder Abbruch wird nur dieser FTB-Pin entfernt. Falls Telegram das Anpinnen ablehnt, bleibt das Spiel über das Menü erreichbar. Der Bot muss bereits im privaten Chat erreicht worden sein.
 - Spielkarte: Gruppe A links, Gruppe B rechts; Namen wählen, Werte gezielt mit +1/-1 korrigieren, Leer melden bzw. zurücknehmen. 0 erfassen bleibt für ausdrücklich gemessene Nullwerte möglich. Runde weiter/zurück ändert die Rundenzählung; ein Rücksprung ist blockiert, wenn noch Werte in der späteren Runde existieren. Probleme, Ergebnis und Pause/Abbruch stehen unten.
 - Abbruch und Wiederherstellung erfordern Bestätigung. In Turbo dürfen die Leitung, der Ersteller oder verknüpfte Beteiligte abbrechen. Im Turnier nur die Leitung. Abgebrochene Spiele zählen nicht in Statistiken; Daten bleiben als Verlauf erhalten. Unter Meine Spiele → Abgebrochen sieben Tage wiederherstellbar, sofern keine Feld-/Spielerkollision oder fortgeschrittene Turnierphase vorliegt. Ein zuvor laufendes Spiel wird pausiert wiederhergestellt.
+
+## Telegram Mini Apps und Topics (optional, Gateway)
+
+Beide Instanzen verwenden ihre vorhandenen HTTPS-Domains. Bei BotFather unter demselben Bot zwei benannte Mini Apps mit URL https://turnier.website.de/app und https://turbo.website.de/app registrieren. Die Kurzbezeichnungen in .env eintragen. Das Gateway benötigt die aktuelle Telegram Bot API. Die Einstellungen für private Topics wirken für den ganzen Bot. Vor Aktivierung bestehende Topic-Einstellungen prüfen.
+
+```dotenv
+TURNIER_MINI_APP=turnier
+TURBO_MINI_APP=jahresrunde
+FTB_TOPICS=1
+FTB_MODERN=1
+FTB_SHARE_URL=
+```
+
+Compose aus diesem Branch übernehmen, danach wie oben aktualisieren. Kein neuer Port. Pangolin leitet /app, /app/api und /assets/ ohne vorgeschaltete Anmeldung an die jeweilige Instanz. /internal und das Gateway niemals extern freigeben. Die App verlangt ein freigeschaltetes Telegram-Konto. Die Sitzung endet nach einer Stunde oder bei Neustart. Dann über den Bot neu öffnen. /instanzen und in jeder Instanz /start aufrufen. /bilanz zeigt einen privaten Statistik-Schnappschuss. Inline-Modus optional bei BotFather aktivieren und FTB_SHARE_URL ausschließlich auf eine öffentliche Turnierseite setzen.
+
+Gruppe mit dem privaten Bot unter Verwaltung → Gruppen & Updates verbinden. Den erzeugten Befehl im Zieltopic senden. Pro Gruppe und Instanz eine Bindung. Für getrennte Topics in derselben Gruppe die festen Gruppen-IDs leer lassen. Mitglieder aller Topics können Gruppeninhalte lesen. /live zeigt eine Momentaufnahme mit App-Links, /updates an aktiviert die automatische Anzeige, /updates aus beendet sie. Nach Löschen der Anzeige /live erneut senden. /steuerung an aktiviert zusätzlich die Bedienung per Chat. App-Zugriff richtet sich stets nach der eigenen FTB-Rolle. Ein Link allein genügt nicht. Privacy Mode kann aktiviert bleiben.
+
+Rollback der Funktionen durch leere Kurzbezeichnungen, FTB_MODERN=0 und FTB_TOPICS=0. Den Telegram-Themenmodus anschließend in BotFather separat zurückstellen. Bestehende Nachrichten werden dabei nicht von FTB gelöscht.

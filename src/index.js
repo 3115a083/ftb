@@ -1,3 +1,4 @@
+import {installMini} from './mini.js';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -25,12 +26,14 @@ app.get('/favicon.ico',async(req,res)=>{
 app.get('/readyz',async(req,res)=>{try{await db.query('SELECT id FROM event_control WHERE id=1');res.send('ok');}catch{res.sendStatus(503);}});
 app.get('/healthz',(req,res)=>res.send('ok'));
 app.use('/assets',express.static(fileURLToPath(new URL('../public/',import.meta.url)),{maxAge:'1h',etag:true}));
+if(process.env.MINI_APP_NAME)app.post('/app/api',rateLimit({windowMs:60000,limit:300}),express.json({limit:'2700kb'}));
 app.use(express.urlencoded({extended:false,limit:'4kb'}));app.use(express.json({limit:'256kb'}));
 // Authenticated service-to-service transport is not gated by a visitor's website login.
 app.use('/internal',(req,res,next)=>runningBot?next():res.sendStatus(503));
 installBotTransport(app,{onMessage:m=>runningBot?.controller.onMessage(m),onCallback:q=>runningBot?.controller.onCallback(q)});
 app.use('/internal',(req,res)=>res.sendStatus(404));
 app.use(rateLimit({windowMs:60000,limit:180,standardHeaders:'draft-7',legacyHeaders:false}));
+if(process.env.MINI_APP_NAME)installMini(app,()=>runningBot);
 installSiteAuth(app,async()=>runningBot?.username||process.env.TELEGRAM_BOT_USERNAME);
 installWebsite(app);
 app.use((req,res)=>res.status(404).send('Seite nicht gefunden.'));

@@ -1,3 +1,5 @@
+import {EventEmitter} from 'node:events';
+export const events=new EventEmitter();
 import { db } from './db.js';
 import { requireThat } from './rules.js';
 export async function transact(actorId, action, requestId, fn, { anonymous=false }={}) {
@@ -14,6 +16,6 @@ export async function transact(actorId, action, requestId, fn, { anonymous=false
   }
   const result=await fn(c,actor);
   await c.query('INSERT INTO audit_log(telegram_user_id,action,details) VALUES($1,$2,$3)',[String(actorId),action,result?.audit||{}]);
-  await c.query('COMMIT');return result;
+  await c.query('COMMIT');if(/^(match|metric|field|result|group_settings)/.test(action))events.emit('match',result?.id);return result;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }

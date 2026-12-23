@@ -1,3 +1,6 @@
+import {inlineLinks,summary,pinCard} from './extras.js';
+import {topics} from './topics.js';
+import {verifyTelegram} from './telegram-auth.js';
 import {imageBytes} from './media.js';
 // One polling connection for all isolated instances. Instance credentials never reach browsers.
 import { pathToFileURL } from 'node:url';
@@ -6,7 +9,7 @@ import express from 'express';
 import pg from 'pg';
 import TelegramBot from 'node-telegram-bot-api';
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const METHODS=new Set(['sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe','pinChatMessage','unpinChatMessage']);
+const METHODS=new Set(['pinCard','updateCard','summary','ensureTopic','verifyMini','sendMessage','editMessageText','deleteMessage','answerCallbackQuery','sendDocument','downloadImage','getMe','pinChatMessage','unpinChatMessage']);
 export function parseInstances(raw){
  let values;try{values=JSON.parse(raw||'[]');}catch{throw Error('GATEWAY_INSTANCES enthält ungültiges JSON.');}if(!Array.isArray(values)||!values.length||values.length>30)throw Error('1 bis 30 Instanzen konfigurieren.');
  const ids=new Set(),secrets=new Set(),groups=new Set();for(const x of values){if(!/^[a-z0-9-]{1,12}$/.test(x.id)||ids.has(x.id)||typeof x.name!=='string'||x.name.length>80||!x.name||typeof x.secret!=='string'||x.secret.length<32||secrets.has(x.secret))throw Error('Ungültige oder doppelte Instanzkennung/Zugangsdaten.');const u=new URL(x.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash||u.pathname!=='/')throw Error('Ungültige Instanzadresse.');x.url=u.origin;ids.add(x.id);secrets.add(x.secret);if(x.groupChatId){x.groupChatId=String(x.groupChatId);if(!/^-[1-9]\d{0,15}$/.test(x.groupChatId)||groups.has(x.groupChatId))throw Error('Ungültige oder doppelte Telegram-Gruppen-ID.');groups.add(x.groupChatId);}}
@@ -17,10 +20,17 @@ export async function createGateway({bot,pool,instances,request=fetch}){
  CREATE TABLE IF NOT EXISTS gateway_groups(chat_id bigint PRIMARY KEY,instance_id text NOT NULL);
  CREATE TABLE IF NOT EXISTS gateway_callbacks(token text PRIMARY KEY,actor_id bigint NOT NULL,instance_id text NOT NULL,data text NOT NULL,expires_at timestamptz NOT NULL);
  CREATE INDEX IF NOT EXISTS gateway_callback_expiry ON gateway_callbacks(expires_at);`);
+ const threads=await topics(pool,bot,instances);
  const app=express();app.disable('x-powered-by');app.use(express.json({limit:'12mb'}));
  async function keyboard(options,instance,chat){
   if(!options?.reply_markup?.inline_keyboard)return options;
   const clone=structuredClone(options);for(const row of clone.reply_markup.inline_keyboard)for(const b of row)if(b.callback_data){
+   if(process.env.FTB_MODERN==='1'){
+    if(b.callback_data==='noop'){delete b.callback_data;b.disabled={};continue;}
+    if(/abbruch|abbrechen|löschen|verwerfen/i.test(b.text))b.style='danger';
+    else if(/bestätigen|freigeben|starten/i.test(b.text))b.style='success';
+    else if(/weiter|spielen|öffnen/i.test(b.text))b.style='primary';
+   }
    const pin=/^pinmatch:(\d+)$/.exec(b.callback_data);
    if(pin&&!String(chat).startsWith('-')){const value=instance.id+':'+pin[1];b.callback_data='p:'+value+':'+createHmac('sha256',instance.secret).update(String(chat)+':'+value).digest('hex').slice(0,24);continue;}
    const token=randomBytes(12).toString('hex');await pool.query("INSERT INTO gateway_callbacks(token,actor_id,instance_id,data,expires_at) VALUES($1,$2,$3,$4,now()+interval '24 hours')",[token,String(chat),instance.id,b.callback_data]);b.callback_data='g:'+token;}
@@ -32,11 +42,44 @@ export async function createGateway({bot,pool,instances,request=fetch}){
   const instance=instances.find(x=>x.id===req.params.id);if(!instance||!same(req.headers.authorization,'Bearer '+instance.secret))return res.sendStatus(403);
   const {method,args}=req.body||{};if(!METHODS.has(method)||!Array.isArray(args)||args.length>5)return res.sendStatus(400);
   try{
+   if(method==='ensureTopic'){await threads.ensure(args[0],instance.id,String(args[1]).slice(0,120),args[2]);return res.json({result:true});}
+   if(['sendMessage','sendDocument'].includes(method)){
+    let destination=instance.id;
+    if(method==='sendMessage'&&Number(args[0])>0&&process.env.FTB_TOPICS==='1'&&args[2]?.reply_markup?.inline_keyboard?.some(row=>row.some(b=>/^(ml:|wl:|imports:)/.test(b.callback_data)))){
+     destination='auth:'+instance.id;
+     await threads.ensure(args[0],destination,('🔐 '+instance.name+' · Sicherheit').slice(0,120),false);
+    }
+    args[2]=await threads.route(args[0],destination,args[2]);
+   }
+   if(method==='pinCard'){
+    const options=await threads.route(args[0],instance.id,await keyboard(args[2],instance,args[0]));
+    return res.json({result:await pinCard(bot,args[0],args[1],options)});
+   }
+   if(method==='updateCard'){
+    if(!(Number(args[0])>0)||!Number.isSafeInteger(args[1])||Buffer.byteLength(args[2])>1024)return res.sendStatus(400);
+    await bot._form('editMessageWidgetData',{chat_id:args[0],message_id:args[1],chat_data:args[2]});
+    return res.json({result:true});
+   }
+   if(method==='summary')return res.json({result:await summary(bot,args[0],args[1],await threads.route(args[0],instance.id,{}))});
+   if(method==='verifyMini')return res.json({result:verifyTelegram(args[0],process.env.TELEGRAM_BOT_TOKEN)});
    if(method==='downloadImage')return res.json({result:(await imageBytes(bot,args[0])).toString('base64')});
+   if(method==='sendMessage'&&process.env.FTB_MODERN==='1'){
+    const link=String(args[1]).match(/https:\/\/t\.me\/\w+\?start=team_[\w-]+/)?.[0];
+    if(link&&Number(args[0])>0)args[2]?.reply_markup?.inline_keyboard?.unshift([{text:'📋 Link kopieren',copy_text:{text:link}}]);
+   }
+   if(method==='sendMessage'&&Number(args[0])<0&&process.env.FTB_MODERN==='1'&&args[2]?.reply_markup?.inline_keyboard?.some(row=>row.some(b=>b.url)))args[2].reply_markup.inline_keyboard.push([{text:'Meine Zugriffsrechte',callback_data:'personal_help'}]);
    if(method==='sendMessage'){args[1]=String(args[1]).slice(0,4050);args[2]=await keyboard(args[2],instance,args[0]);}
    if(method==='editMessageText'){args[0]=String(args[0]).slice(0,4050);args[1]=await keyboard(args[1],instance,args[1]?.chat_id);}
    if(method==='sendDocument'){if(!args[1]?.ftbBuffer||typeof args[1].ftbBuffer!=='string')return res.sendStatus(400);args[1]=Buffer.from(args[1].ftbBuffer,'base64');if(args[1].length>8*1024*1024)return res.sendStatus(413);}
-   res.json({result:await bot[method](...args)});
+   let result;
+   try{result=await bot[method](...args)}catch(e){
+    if(method!=='sendMessage'||!args[2]?.message_thread_id||Number(args[0])<=0||!/message thread not found/i.test(e.response?.body?.description||''))throw e;
+    const old=(await pool.query('DELETE FROM ftb_topics WHERE chat=$1 AND thread=$2 RETURNING instance,title',[args[0],args[2].message_thread_id])).rows[0];
+    if(!old)throw e;
+    await threads.ensure(args[0],old.instance,old.title,false);
+    result=await bot.sendMessage(args[0],args[1],await threads.route(args[0],old.instance,args[2]));
+   }
+   res.json({result});
   }catch{res.status(502).json({error:'Telegram-Aktion fehlgeschlagen.'});}
  });
  async function select(chat){return bot.sendMessage(chat,'🔀 Welche Instanz möchtest du bedienen?',{reply_markup:{inline_keyboard:instances.map(x=>[{text:x.name,callback_data:'select:'+x.id}])}});}
@@ -44,24 +87,39 @@ export async function createGateway({bot,pool,instances,request=fetch}){
  async function handle(type,payload){
   const msg=type==='message'?payload:payload.message;const user=payload.from;if(!user?.id)return;
   if(['group','supergroup'].includes(msg?.chat?.type)){
-   if(type==='message'&&!/^\/(?:ftb_verbinden|ftb_trennen|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
+   if(type==='message'&&!/^\/(?:ftb_verbinden|ftb_trennen|live|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
    const chat=String(msg.chat.id),pinned=instances.find(x=>String(x.groupChatId||'')===chat);
-   const current=pinned?.id||(await pool.query('SELECT instance_id FROM gateway_groups WHERE chat_id=$1',[chat])).rows[0]?.instance_id;
+   const thread=msg.is_topic_message?msg.message_thread_id:0;const current=thread?await threads.target(chat,thread):pinned?.id||(await pool.query('SELECT instance_id FROM gateway_groups WHERE chat_id=$1',[chat])).rows[0]?.instance_id;
    if(type==='callback'){
     const token=/^g:([a-f0-9]{24})$/.exec(payload.data||'')?.[1];
     const saved=token&&current?(await pool.query('SELECT * FROM gateway_callbacks WHERE token=$1 AND actor_id=$2 AND instance_id=$3 AND expires_at>now()',[token,chat,current])).rows[0]:null;
     const instance=instances.find(x=>x.id===current);
+    if(saved&&instance&&saved.data==='personal_help'&&process.env.FTB_MODERN==='1'){
+     await bot.sendMessage(chat,'Öffne die App über die Spielkarte. Deine persönliche FTB-Rolle bestimmt die verfügbaren Aktionen.',{ephemeral_message_parameters:JSON.stringify({callback_query_id:payload.id})}).catch(()=>{});
+     return bot.answerCallbackQuery(payload.id,{text:'Die App prüft deine FTB-Rolle.'}).catch(()=>{});
+    }
     if(!saved||!instance||(instance.groupChatId&&String(instance.groupChatId)!==chat)){await bot.answerCallbackQuery(payload.id,{text:'Gruppe nicht verbunden oder Button abgelaufen.'}).catch(()=>{});return;}
     try{return await forward(instance,type,{...payload,data:saved.data});}catch{await bot.answerCallbackQuery(payload.id,{text:'Instanz nicht erreichbar.'}).catch(()=>{});return;}
    }
-   if(type!=='message'||!/^\/(?:ftb_verbinden|ftb_trennen|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
+   if(type!=='message'||!/^\/(?:ftb_verbinden|ftb_trennen|live|statistik|updates|steuerung|ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return;
    const bind=/^\/ftb_verbinden(?:@\w+)?\s+([a-z0-9-]{1,12})\s+[a-f0-9]{36}$/.exec(payload.text||'');
    const instance=instances.find(x=>x.id===(bind?.[1]||current));if(!instance)return;
+   if(thread&&pinned)return;
+   if(bind&&((thread&&(await pool.query('SELECT 1 FROM gateway_groups WHERE chat_id=$1 AND instance_id=$2',[chat,instance.id])).rowCount)||(!thread&&await threads.find(chat,instance.id))))return bot.sendMessage(chat,'Bitte zuerst die bisherige Verbindung trennen.');
+   if(thread&&bind&&(await threads.find(chat,instance.id))?.thread && current!==instance.id)return;
    if((current&&bind&&bind[1]!==current)||(instance.groupChatId&&String(instance.groupChatId)!==chat))return bot.sendMessage(msg.chat.id,'⚠️ Zuerst bisherige Instanz trennen. Per Compose festgelegte Gruppen in der Konfiguration ändern.');
-   try{const result=await forward(instance,type,payload);if(result.groupBound&&!pinned)await pool.query('INSERT INTO gateway_groups(chat_id,instance_id) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[chat,instance.id]);if(result.groupUnbound&&!pinned)await pool.query('DELETE FROM gateway_groups WHERE chat_id=$1 AND instance_id=$2',[chat,instance.id]);}catch{await bot.sendMessage(msg.chat.id,'⚠️ Instanz derzeit nicht erreichbar.').catch(()=>{});}return;
+   try{const result=await forward(instance,type,payload);if(thread){
+    if(result.groupBound)await pool.query('INSERT INTO ftb_topics VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[chat,instance.id,thread,'group']);
+    if(result.groupUnbound)await pool.query('DELETE FROM ftb_topics WHERE chat=$1 AND instance=$2 AND thread=$3',[chat,instance.id,thread]);
+   }else if(result.groupBound&&!pinned)await pool.query('INSERT INTO gateway_groups(chat_id,instance_id) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[chat,instance.id]);if(!thread&&result.groupUnbound&&!pinned)await pool.query('DELETE FROM gateway_groups WHERE chat_id=$1 AND instance_id=$2',[chat,instance.id]);}catch{await bot.sendMessage(msg.chat.id,'⚠️ Instanz derzeit nicht erreichbar.').catch(()=>{});}return;
   }
   if(msg?.chat?.type!=='private')return;
   const chat=msg.chat.id;try{
+   if(msg.forum_topic_created||msg.forum_topic_edited)return;
+   const thread=process.env.FTB_TOPICS==='1'&&msg.message_thread_id;
+   const topic=thread&&await threads.target(chat,thread);const mapped=topic&&topic.replace(/^auth:/, '');
+   if(thread&&!mapped)return select(chat);
+   if(topic&&topic.startsWith('auth:')&&type==='message'&&!/^\/(importe|mcp_widerrufen|instanzen|start)(?:@\w+)?(?:\s|$)/.test(payload.text||''))return select(chat);
    if(type==='message'&&/^\/instanzen(?:@\w+)?(?:\s|$)/.test(payload.text||''))return select(chat);
    if(type==='callback'&&/^select:[a-z0-9-]{1,12}$/.test(payload.data||'')){
     const instance=instances.find(x=>x.id===payload.data.slice(7));if(!instance)return;await bot.answerCallbackQuery(payload.id).catch(()=>{});await pool.query('INSERT INTO gateway_selection(actor_id,instance_id) VALUES($1,$2) ON CONFLICT(actor_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[String(user.id),instance.id]);
@@ -73,6 +131,7 @@ export async function createGateway({bot,pool,instances,request=fetch}){
     if(pinned){
      const target=instances.find(x=>x.id===pinned[1]);const value=pinned[1]+':'+pinned[2];
      const signature=target?createHmac('sha256',target.secret).update(String(user.id)+':'+value).digest('hex').slice(0,24):null;
+     if(mapped&&mapped!==target?.id)return;
      if(!signature||!same(pinned[3],signature)||String(chat)!==String(user.id)){await bot.answerCallbackQuery(payload.id,{text:'Dieses Spiel ist nicht für dich angepinnt.'}).catch(()=>{});return;}
      return forward(target,type,{...payload,data:'pinmatch:'+pinned[2]});
     }
@@ -81,10 +140,10 @@ export async function createGateway({bot,pool,instances,request=fetch}){
     instance=instances.find(x=>x.id===saved.instance_id);payload={...payload,data:saved.data};
    }else{
     const login=/^\/start(?:@\w+)? (?:team|web|mcp)_([a-z0-9-]{1,12})_[\w-]{32}$/.exec(payload.text||'');
-    const selected=login?login[1]:(await pool.query('SELECT instance_id FROM gateway_selection WHERE actor_id=$1',[String(user.id)])).rows[0]?.instance_id;
+    const selected=login?login[1]:mapped||(await pool.query('SELECT instance_id FROM gateway_selection WHERE actor_id=$1',[String(user.id)])).rows[0]?.instance_id;
     instance=instances.find(x=>x.id===selected);
    }
-   if(!instance)return select(chat);
+   if(!instance)return select(chat);if(mapped&&type==='callback'&&instance.id!==mapped)return;
    if(type==='message'&&/^\/start(?:@\w+)? team_/.test(payload.text||''))await pool.query('INSERT INTO gateway_selection(actor_id,instance_id) VALUES($1,$2) ON CONFLICT(actor_id) DO UPDATE SET instance_id=EXCLUDED.instance_id',[String(user.id),instance.id]);
    return await forward(instance,type,payload);
   }catch{await bot.sendMessage(chat,'⚠️ Instanz derzeit nicht erreichbar. Bitte später erneut versuchen.').catch(()=>{});}
@@ -111,6 +170,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const queues=new Map(),counts=new Map();const enqueue=(type,payload)=>{const key=String(payload.from?.id||'');if((counts.get(key)||0)>=10||queues.size>=1000&&!queues.has(key))return;counts.set(key,(counts.get(key)||0)+1);const task=(queues.get(key)||Promise.resolve()).then(()=>gateway[type](payload)).catch(()=>{});queues.set(key,task);void task.finally(()=>{counts.set(key,counts.get(key)-1);if(!counts.get(key))counts.delete(key);if(queues.get(key)===task)queues.delete(key);});};
  bot.on('message',m=>enqueue('onMessage',m));bot.on('callback_query',q=>enqueue('onCallback',q));bot.on('polling_error',()=>console.error('Telegram-Verbindung fehlgeschlagen.'));
  await bot.setMyCommands([{command:'start',description:'Aktuelle Instanz öffnen'},{command:'instanzen',description:'Instanz auswählen'},{command:'spiele',description:'Meine Spiele'},{command:'verwaltung',description:'Verwaltung'},{command:'abbrechen',description:'Dialog abbrechen'}]);
- await bot.startPolling();
+ if(process.env.FTB_TOPICS==='1')try{
+  await bot._form('setMySettings',{has_topics_enabled:true,allows_users_to_create_topics:false,has_topic_sidebar:true});
+ }catch{process.env.FTB_TOPICS='0';console.warn('Themenmodus nicht verfügbar. Bitte BotFather und Bot API prüfen.')}
+ inlineLinks(bot);await bot.startPolling();
  const server=gateway.app.listen(Number(process.env.PORT||3000),'0.0.0.0');process.on('SIGTERM',async()=>{await bot.stopPolling({cancel:true});server.close();await pool.end();});
 }

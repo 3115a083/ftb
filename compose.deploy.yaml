@@ -30,6 +30,7 @@ services:
     environment:
       DATABASE_URL: postgresql://ftb_tournament:${TOURNAMENT_DB_PASSWORD:?Set TOURNAMENT_DB_PASSWORD}@db:5432/ftb_tournament
       BOT_GATEWAY_URL: http://gateway:3000
+      MINI_APP_NAME: ${TURNIER_MINI_APP:-}
       INSTANCE_ID: turnier
       TELEGRAM_GROUP_ID: ${TURNIER_GROUP_ID:-}
       INSTANCE_SECRET: ${TOURNAMENT_SECRET:?Set TOURNAMENT_SECRET}
@@ -45,6 +46,7 @@ services:
     environment:
       DATABASE_URL: postgresql://ftb_turbo:${TURBO_DB_PASSWORD:?Set TURBO_DB_PASSWORD}@db:5432/ftb_turbo
       BOT_GATEWAY_URL: http://gateway:3000
+      MINI_APP_NAME: ${TURBO_MINI_APP:-}
       INSTANCE_ID: turbo
       TELEGRAM_GROUP_ID: ${TURBO_GROUP_ID:-}
       INSTANCE_SECRET: ${TURBO_SECRET:?Set TURBO_SECRET}
@@ -60,6 +62,9 @@ services:
     command: [node, src/gateway.js]
     environment:
       DATABASE_URL: postgresql://ftb_gateway:${GATEWAY_DB_PASSWORD:?Set GATEWAY_DB_PASSWORD}@db:5432/ftb_gateway
+      FTB_TOPICS: ${FTB_TOPICS:-0}
+      FTB_SHARE_URL: ${FTB_SHARE_URL:-}
+      FTB_MODERN: ${FTB_MODERN:-0}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
       GATEWAY_INSTANCES: >-
         [{"id":"turnier","name":"Tagesturnier","groupChatId":"${TURNIER_GROUP_ID:-}","url":"http://turnier:3000","secret":"${TOURNAMENT_SECRET}"},{"id":"turbo","name":"Turbo","groupChatId":"${TURBO_GROUP_ID:-}","url":"http://turbo:3000","secret":"${TURBO_SECRET}"}]
