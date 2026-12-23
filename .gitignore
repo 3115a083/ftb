@@ -2,3 +2,10 @@
 node_modules/
 npm-debug.log*
 .DS_Store
+
+tmp/
+test-artifacts/
+.env.*
+!.env.*.example
+backups/
+secrets/

@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, test]
   push:
-    branches: [main]
+    branches: [main, test]
   workflow_dispatch:
 
 permissions:
@@ -14,15 +14,169 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ftb
+          POSTGRES_PASSWORD: ftb-test-only
+          POSTGRES_DB: ftb_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ftb -d ftb_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ftb:ftb-test-only@localhost:5432/ftb_test
+      TELEGRAM_ADMIN_IDS: '1'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install dependencies
-        run: npm install --ignore-scripts --package-lock=false
+        uses: actions/checkout@v5
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
       - name: Check JavaScript syntax
         run: |
-          for file in src/*.js; do
+          for file in src/*.js public/*.js; do
             node --check "$file"
           done
+      - name: Test workflows, authorization, statistics and PostgreSQL concurrency
+        run: npm test
+      - name: Real gateway with two isolated app processes
+        run: node tools/gateway-smoke.mjs
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Install pinned browser test driver
+        run: npm install --prefix "$RUNNER_TEMP/ftb-browser" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+      - name: Browser smoke tests on desktop and mobile
+        env:
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/ftb-browser/node_modules/playwright
+        run: |
+          export CHROME_BINARY="$(command -v google-chrome)"
+          test -n "$CHROME_BINARY"
+          node tools/smoke-v3.mjs
+      - name: Retain synthetic browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ftb-browser-smoke
+          path: test-artifacts/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Build Docker image
         run: docker build -t ftb-ci:${{ github.sha }} .
+
+      - name: Validate and start standalone Compose
+        env:
+          DB_PASSWORD: ci-test-only-123456789
+          TELEGRAM_BOT_TOKEN: ''
+          TELEGRAM_ADMIN_IDS: '1'
+        run: |
+          docker compose -f compose.dockge-test.yaml config --quiet
+          docker tag ftb-ci:${{ github.sha }} ftb:local-test
+          docker compose -f compose.dockge-test.yaml up -d --no-build --wait --wait-timeout 120
+          curl --fail http://127.0.0.1:3080/healthz
+          curl --fail http://127.0.0.1:3080/ | grep -q 'Spielbetrieb'
+      - name: Stop standalone Compose
+        if: always()
+        env:
+          DB_PASSWORD: ci-test-only-123456789
+        run: docker compose -f compose.dockge-test.yaml down --volumes
+      - name: Validate multiple instances and isolated databases
+        env:
+          DB_PASSWORD: ci-admin-secret-only
+          GATEWAY_DB_PASSWORD: ci-gateway-database-secret
+          TOURNAMENT_SECRET: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          TURBO_SECRET: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          TELEGRAM_BOT_TOKEN: ci-placeholder-unused
+          TELEGRAM_ADMIN_IDS: '1'
+        run: |
+          docker compose -f compose.multi-test.yaml config --quiet
+          docker tag ftb-ci:${{ github.sha }} ftb:multi-test
+          docker compose -f compose.multi-test.yaml -f docker/ci-multi.yaml up -d --no-build --wait --wait-timeout 180 db turnier turbo
+          curl --fail http://127.0.0.1:3080/ | grep -q 'Teamturnier'
+          curl --fail http://127.0.0.1:3081/ | grep -q 'Turbo'
+          docker compose -f compose.multi-test.yaml exec -T db psql -U postgres -d ftb_tournament -c "SELECT title FROM settings"
+          docker compose -f compose.multi-test.yaml exec -T db psql -U postgres -d ftb_turbo -c "SELECT mode FROM event_control"
+      - name: Stop multiple instances
+        if: always()
+        env:
+          DB_PASSWORD: ci-admin-secret-only
+          GATEWAY_DB_PASSWORD: ci-gateway-database-secret
+          TOURNAMENT_SECRET: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          TURBO_SECRET: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          TELEGRAM_BOT_TOKEN: ci-placeholder-unused
+          TELEGRAM_ADMIN_IDS: '1'
+        run: docker compose -f compose.multi-test.yaml -f docker/ci-multi.yaml down --volumes
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test' && github.repository == '3115a083/ftb'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and verify the release image
+        run: |
+          docker build --label org.opencontainers.image.source=https://github.com/3115a083/ftb --label org.opencontainers.image.revision=$GITHUB_SHA -t ghcr.io/3115a083/ftb:sha-$GITHUB_SHA .
+          docker run --rm --read-only ghcr.io/3115a083/ftb:sha-$GITHUB_SHA node --check src/index.js
+          docker compose -f compose.deploy.yaml config --quiet
+          docker compose -f compose.deploy.yaml -f compose.local.yaml config --quiet
+        env:
+          DB_PASSWORD: ci-test-only
+          TURBO_SECRET: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          TOURNAMENT_SECRET: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          GATEWAY_DB_PASSWORD: ci-gateway
+          TURBO_DB_PASSWORD: ci-turbo
+          TOURNAMENT_DB_PASSWORD: ci-classic
+          TELEGRAM_ADMIN_IDS: '1'
+          TELEGRAM_BOT_TOKEN: ci-unused
+          TURBO_URL: https://turbo.example.org
+          TOURNAMENT_URL: https://turnier.example.org
+      - name: Deploy smoke with isolated roles and no Telegram traffic
+        env:
+          FTB_IMAGE: ghcr.io/3115a083/ftb:sha-${{ github.sha }}
+          TURBO_PRIVATE: '0'
+          TELEGRAM_ADMIN_IDS: '1'
+          TELEGRAM_BOT_TOKEN: ci-unused
+          ALLOW_HTTP_TEST: '1'
+          MCP_ORIGIN: https://mcp.example.org
+          MCP_ADMIN_ID: '1'
+        run: |
+          sh tools/configure.sh .env.ci
+          stack() { docker compose --env-file .env.ci -p ftb-ci-deploy -f compose.deploy.yaml -f compose.mcp.yaml -f docker/ci-multi.yaml "$@"; }
+          trap 'stack down --volumes' EXIT
+          stack up -d --wait --wait-timeout 160 turnier turbo mcp
+          curl --fail http://127.0.0.1:3080/ | grep -q Teamturnier
+          curl --fail http://127.0.0.1:3081/ | grep -q Turbo
+          curl --fail http://127.0.0.1:3090/.well-known/oauth-authorization-server | grep -q 'https://mcp.example.org/token'
+          curl --fail http://127.0.0.1:3090/.well-known/oauth-protected-resource/mcp | grep -q 'https://mcp.example.org/mcp'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3090/mcp)" = 401
+          stack exec -T db pg_dump -U postgres -Fc ftb_turbo > "$RUNNER_TEMP/turbo.dump"
+          stack exec -T db createdb -U postgres ftb_restore_test
+          stack exec -T db pg_restore -U postgres -d ftb_restore_test --exit-on-error < "$RUNNER_TEMP/turbo.dump"
+          stack exec -T db psql -U postgres -d ftb_restore_test -Atc "select mode from event_control" | grep -q turbo
+          stack restart turbo
+          stack up -d --wait --wait-timeout 120 turbo
+          curl --fail http://127.0.0.1:3081/readyz
+      - name: Push immutable commit and rolling test tags
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image=ghcr.io/3115a083/ftb
+          docker push "$image:sha-$GITHUB_SHA"
+          if [ "$(git ls-remote origin refs/heads/test | cut -f1)" = "$GITHUB_SHA" ]; then
+            docker tag "$image:sha-$GITHUB_SHA" "$image:test"
+            docker push "$image:test"
+          fi
+      - name: Confirm that the exact commit image is anonymously pullable
+        run: |
+          docker logout ghcr.io
+          docker pull ghcr.io/3115a083/ftb:sha-$GITHUB_SHA
+          test "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/3115a083/ftb:sha-$GITHUB_SHA)" = "$GITHUB_SHA"
