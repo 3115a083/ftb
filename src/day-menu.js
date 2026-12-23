@@ -49,6 +49,7 @@ export async function dayMenu({
   peopleChoices,
   showMatch,
   guestList,
+  mini=false,
 }) {
   const now = await today(),
     action = p[1];
@@ -213,6 +214,9 @@ export async function dayMenu({
   const fields = old
     ? []
     : [
+        ...(mini?[{
+          key: "players", label: "Zufällig aufteilen oder für manuelle Auswahl überspringen", type: "multi", optional: true, choices: people,
+        }]:[]),
         {
           key: "sideA",
           label: "Seite A",

@@ -32,12 +32,12 @@ export async function liveCard(bot,username,chat,manual=false){
  if(group?.updates)await db.query('UPDATE telegram_groups SET live_body=$2 WHERE chat_id=$1',[chat,text]);
 }
 export function listenLive(bot,username){
- let timer;
+ let timer,dirty=false;
  events.on('match',()=>{
-  if(timer)return;
+  if(timer){dirty=true;return;}
   timer=setTimeout(async()=>{
    try{for(const g of (await db.query('SELECT chat_id FROM telegram_groups WHERE updates')).rows)await liveCard(bot,username,g.chat_id).catch(()=>console.warn('Live-Anzeige nicht erreichbar. /live erneut senden.'))}
-   catch{console.warn('Live-Aktualisierung fehlgeschlagen.')}finally{timer=null}
+   catch{console.warn('Live-Aktualisierung fehlgeschlagen.')}finally{timer=null;if(dirty){dirty=false;events.emit('match')}}
   },1600);timer.unref();
  });
 }
