@@ -21,7 +21,17 @@ export function appButton(username, id) {
   ];
 }
 const cards = new WeakMap();
-export async function liveCard(
+const lanes=new WeakMap();
+export function liveCard(bot,username,chat,...args){
+ if(!lanes.has(bot))lanes.set(bot,new Map());
+ const queue=lanes.get(bot),key=String(chat);
+ const work=(queue.get(key)||Promise.resolve()).catch(()=>{}).then(()=>renderCard(bot,username,chat,...args));
+ queue.set(key,work);
+ const release=()=>{if(queue.get(key)===work)queue.delete(key)};
+ work.then(release,release);
+ return work;
+}
+async function renderCard(
   bot,
   username,
   chat,

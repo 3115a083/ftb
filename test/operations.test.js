@@ -13,7 +13,7 @@ let db,stop;
 before(async()=>{({db,stop}=await database());});
 after(async()=>{await stop();});
 beforeEach(async()=>{
- await db.query('TRUNCATE group_invites,telegram_groups,bot_ui_messages,bot_match_pins,site_sessions,site_accounts,site_challenges,teams,people,staff,fields,turbo_sessions,match_ops,match_roster,metric_events,join_requests,login_limits,operation_requests,audit_log,event_control RESTART IDENTITY CASCADE');
+ await db.query('TRUNCATE tg_outbox,bot_drafts,tg_receipts,group_invites,telegram_groups,bot_ui_messages,bot_match_pins,site_sessions,site_accounts,site_challenges,teams,people,staff,fields,turbo_sessions,match_ops,match_roster,metric_events,join_requests,login_limits,operation_requests,audit_log,event_control RESTART IDENTITY CASCADE');
  await db.query('INSERT INTO event_control(id) VALUES(1)');
  await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES(1,'Admin','admin'),(2,'Leitung','lead'),(3,'Helfer','helper'),(4,'Helfer zwei','helper')");
  await db.query('UPDATE settings SET winner_team_id=NULL,tournament_finished=false,demo_enabled=false,logo=NULL');
@@ -932,4 +932,69 @@ test('Date intervals, sessions, coverage, opponents and monthly gaps use the sam
   const csv=await fetch(base+'/statistik/'+s+'.csv?'+params).then(r=>r.text());
   assert.match(csv,/"Alice";"1";"1";"0"/);
  });
+});
+
+import {codec,initInbox,acceptBatch,processOne,bindTarget} from '../src/inbox.js';
+import {deliverOne,queuePrivate} from '../src/notifications.js';
+import {splitText} from '../src/telegram-api.js';
+test('durable Telegram batch survives duplicate delivery, restart and changed route',async()=>{
+ await initInbox(db);
+ const box=codec('synthetic'),c=await db.connect();
+ const batch=Array.from({length:15},(_,i)=>({update_id:100+i,message:{chat:{id:1,type:'private'},from:{id:1},message_id:i+1,text:'sensitive'}}));
+ try{
+  await c.query('TRUNCATE tg_inbox,tg_cursor');
+  assert.equal(await acceptBatch(c,'10',batch,box),115);
+  await acceptBatch(c,'10',batch,box);
+  const rows=(await c.query('SELECT payload FROM tg_inbox')).rows;
+  assert.equal(rows.length,15);assert.ok(rows.every(x=>!x.payload.includes('sensitive')));
+ }finally{c.release()}
+ const seen=[];
+ await processOne(db,'10',box,async()=>{await bindTarget('turbo');throw Error('rpc')});
+ assert.equal(await processOne(db,'10',box,async()=>{}),false);
+ await db.query('UPDATE tg_inbox SET due=now()');
+ await processOne(db,'10',box,async()=>{await bindTarget('other');seen.push(-1)});
+ const worker=async()=>{while(await processOne(db,'10',box,async(_,m)=>seen.push(m.message_id))){}};
+ await Promise.all([worker(),worker()]);
+ assert.deepEqual(seen,batch.slice(1).map(x=>x.message.message_id));
+ assert.equal((await db.query('SELECT * FROM tg_inbox WHERE payload IS NOT NULL')).rowCount,0);
+ const long='🙂'.repeat(4100);assert.equal(splitText(long).join(''),long);
+});
+test('outbox honours retries, delivery uncertainty and current preferences',async()=>{
+ const send=async()=>queuePrivate(db,'approval','Test',['1']);
+ for(const [code,state] of [[429,'pending'],[503,'pending'],[403,'failed'],[0,'unknown'],[200,'sent']]){
+  await db.query('TRUNCATE tg_outbox');await send();
+  await deliverOne({sendMessage:async()=>{if(code===200)return {message_id:7};throw {telegramStatus:code,retryAfter:9}}});
+  assert.equal((await db.query('SELECT state FROM tg_outbox')).rows[0].state,state);
+ }
+ await send();await db.query('UPDATE staff SET notify_games=false');
+ let called=false;await deliverOne({sendMessage:async()=>{called=true}});
+ assert.equal(called,false);
+});
+test('private draft can resume after restart and an admin can check status',async()=>{
+ await db.query("UPDATE event_control SET mode='turbo'");
+ const from={id:1,first_name:'Test'},message={from,chat:{type:'private',id:1}},responses=[];
+ const bot={sendMessage:async(c,text,opts)=>{responses.push({text,opts})},answerCallbackQuery:async()=>{}};
+ let ctl=createBotController(bot);
+ const click=data=>ctl.onCallback({id:key(),message,from,data});
+ await click('day:person');
+ await ctl.onMessage({...message,text:'Anna,Max'});
+ ctl=createBotController(bot);
+ await ctl.onMessage({...message,text:'/start'});
+ assert.match(responses.at(-1).text,/Fortsetzen/);
+ await click(responses.at(-1).opts.reply_markup.inline_keyboard[0][0].callback_data);
+ assert.match(responses.at(-1).text,/Anna/);
+ await click('abort');
+ assert.equal((await db.query('SELECT * FROM bot_drafts')).rowCount,0);
+ await click('alerts:starts:on');
+ assert.equal((await actor(1)).notification_prefs.starts,true);
+ await click('system');assert.match(responses.at(-1).text,/Systemstatus/);
+});
+test('admin demotion invalidates grants even after renewed promotion',async()=>{
+ await db.query("INSERT INTO mcp_clients VALUES('demotion','{}') ON CONFLICT DO NOTHING");
+ await db.query("INSERT INTO mcp_grants VALUES('testaccess','testrefresh','demotion',1,'https://test.example',ARRAY['stats:read'],now(),now())");
+ await changeRole(1,2,'admin',key());
+ await changeRole(2,1,'lead',key());
+ await changeRole(2,1,'admin',key());
+ assert.equal((await db.query("SELECT 1 FROM mcp_grants WHERE client_id='demotion'")).rowCount,0);
+ assert.equal((await actor(1)).auth_epoch,2);
 });

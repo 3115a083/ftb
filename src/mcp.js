@@ -39,7 +39,7 @@ export function createMcpApp(
     resource = origin + "/mcp";
   https(issuer);
   if (!external && https(env.MCP_ORIGIN).pathname !== "/") throw Error("MCP_ORIGIN ohne Pfad angeben.");
-  if ((external && !env.MCP_SUBJECT) || !/^\d+$/.test(env.MCP_ADMIN_ID))
+  if ((external && !env.MCP_SUBJECT?.trim()) || !/^\d+$/.test(env.MCP_ADMIN_ID))
     throw Error("MCP-Zuordnung fehlt.");
   const scopes = [
       "stats:read",
@@ -77,7 +77,7 @@ export function createMcpApp(
       const token = /^Bearer (\S+)$/i.exec(
         req.headers.authorization || "",
       )?.[1];
-      if (!token) throw Error();
+      if (!token||token.length>8192) throw Error();
       if (provider) {
         const info = await provider.verifyAccessToken(token);
         claims = {sub: env.MCP_ADMIN_ID, scope: info.scopes.join(" ")};

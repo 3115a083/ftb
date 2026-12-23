@@ -28,11 +28,14 @@ test('App sessions and topics enforce actor, scope, revision and revocation',asy
  assert.equal((await post({init:'1'},'','https://other.example')).status,403);
  const home=await (await post({init:'1'})).json();
  assert.ok(home.rows.length);
+ assert.equal((await post({init:'1'})).status,403);
  const {revision,token}=home;
  assert.equal((await post({revision,action:'approve:1:1'},token)).status,400);
  const action=home.rows.flat().find(x=>x.kind==='list').id;
  assert.equal((await post({revision,action},token)).status,200);
  assert.equal((await post({revision,action},token)).status,409);
+ assert.equal((await post({revision,action:'refresh',input:'unsafe'},token)).status,409);
+ assert.equal((await post({revision,action:'refresh'},token)).status,200);
  const t=await topics(db,{createForumTopic:async()=>({message_thread_id:33}),setMyCommands:async()=>{}},[]);
  await t.ensure(1,'turnier','Pokal',true);
  assert.equal(await t.target(1,33),'turnier');assert.equal(await t.target(2,33),undefined);

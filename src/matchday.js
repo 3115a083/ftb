@@ -1,3 +1,4 @@
+import {queueGame} from './notifications.js';
 import { randomBytes, createHash } from "node:crypto";
 import { db } from "./db.js";
 import { transact } from "./transactions.js";
@@ -172,6 +173,7 @@ export async function recordGame(c, id, v) {
       );
     }
   }
+  if(!v.winner)await queueGame(c,await getMatch(m.id,c),'start');
   return { id: m.id, audit: { matchId: m.id, profile: v.profile, date } };
 }
 export const saveGame = (id, v, key) =>
@@ -191,6 +193,7 @@ export const fixDay = (id, mid, version, side, key) =>
       "UPDATE match_ops SET winning_side=$1,version=version+1 WHERE id=$2",
       [side, mid],
     );
+    await queueGame(c,await getMatch(mid,c),'fix');
     return { audit: { mid, before: m.winning_side, side } };
   });
 export const inviteTeam = (id, issue) =>
