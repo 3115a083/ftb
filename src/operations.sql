@@ -184,3 +184,6 @@ CREATE TABLE IF NOT EXISTS bot_match_pins (
  chat_id bigint NOT NULL, message_id bigint NOT NULL,
  PRIMARY KEY(match_id,chat_id)
 );
+
+ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS live_message bigint;
+ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS live_body text;

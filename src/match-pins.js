@@ -1,3 +1,4 @@
+import {appButton} from './live.js';
 import {db} from './db.js';
 import {getMatch,listMatches} from './operations.js';
 import {telegramHeading} from './groups.js';
@@ -7,7 +8,7 @@ const title=m=>['A','B'].map(side=>m.roster.filter(r=>r.side===side).map(r=>r.na
 
 // A separate, durable shortcut is never part of the ordinary replaceable UI.
 // Only linked participants, assigned helpers and coordinators get private pins.
-export function matchPins(bot){
+export function matchPins(bot,username){
  const queues=new Map();
  const enabled=typeof bot.pinChatMessage==='function'&&typeof bot.unpinChatMessage==='function';
  async function reconcile(matchId){
@@ -29,7 +30,7 @@ export function matchPins(bot){
     if(existing.some(p=>String(p.chat_id)===chat))continue;
     let message;
     try{
-     message=await bot.sendMessage(chat,await telegramHeading('📌 Dein aktives Spiel\n'+title(m)),{reply_markup:{inline_keyboard:[[{text:'▶ Spiel öffnen',callback_data:'pinmatch:'+m.id}]]}});
+     message=await bot.sendMessage(chat,await telegramHeading('📌 Dein aktives Spiel\n'+title(m)),{reply_markup:{inline_keyboard:[...appButton(username,m.id),[{text:'▶ Spiel öffnen',callback_data:'pinmatch:'+m.id}]]}});
      if(!Number.isSafeInteger(message?.message_id)||message.message_id<=0)continue;
      await bot.pinChatMessage(chat,message.message_id,{disable_notification:true});
      await db.query('INSERT INTO bot_match_pins(match_id,chat_id,message_id) VALUES($1,$2,$3) ON CONFLICT(match_id,chat_id) DO NOTHING',[m.id,chat,message.message_id]);

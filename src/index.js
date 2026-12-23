@@ -1,3 +1,4 @@
+import {installMini} from './mini.js';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -31,6 +32,7 @@ app.use('/internal',(req,res,next)=>runningBot?next():res.sendStatus(503));
 installBotTransport(app,{onMessage:m=>runningBot?.controller.onMessage(m),onCallback:q=>runningBot?.controller.onCallback(q)});
 app.use('/internal',(req,res)=>res.sendStatus(404));
 app.use(rateLimit({windowMs:60000,limit:180,standardHeaders:'draft-7',legacyHeaders:false}));
+if(process.env.MINI_APP_NAME)installMini(app,()=>runningBot);
 installSiteAuth(app,async()=>runningBot?.username||process.env.TELEGRAM_BOT_USERNAME);
 installWebsite(app);
 app.use((req,res)=>res.status(404).send('Seite nicht gefunden.'));
