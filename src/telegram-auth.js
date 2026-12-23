@@ -9,6 +9,6 @@ export function verifyTelegram(raw,token,now=Date.now()){
  if(!timingSafeEqual(Buffer.from(hash,'hex'),createHmac('sha256',secret).update(data).digest()))return null;
  const age=now/1000-Number(fields.get('auth_date'));
  if(!Number.isFinite(age)||age< -30||age>300)return null;
- const user=JSON.parse(fields.get('user'));
+ let user;try{user=JSON.parse(fields.get('user'))}catch{return null}
  return Number.isSafeInteger(user?.id)&&user.id>0?{id:user.id,start:fields.get('start_param')}:null;
 }

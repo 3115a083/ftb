@@ -1,3 +1,4 @@
+import {queueGame,queuePrivate} from './notifications.js';
 import { assignPath, ensureCatalog } from './catalog.js';
 import { parseImport, importEntries } from './imports.js';
 import { db } from './db.js';
@@ -198,6 +199,7 @@ export async function matchAction(actorId,id,action,data={},key){return transact
   requireThat(canReport(a,m),'Keine Berechtigung.');requireThat(BUSY.includes(m.status),'Spiel nicht aktiv.');await c.query('UPDATE match_ops SET reason=$1 WHERE id=$2',[cleanName(data.reason,500),m.id]);
  }else throw Error('Unbekannte Aktion.');
  if(m.game_id&&['start','pause','resume'].includes(action))await c.query('UPDATE games SET status=$1,version=version+1 WHERE id=$2',[action==='pause'?'paused':'live',m.game_id]);
+ if(['report','approve','return','problem','move','assign','helper','start','resume'].includes(action))await queueGame(c,await getMatch(id,c),action);
  return {id:m.id,notify:true,audit:{matchId:m.id,action,...data}};
 });}
 export async function closeField(actorId,id,mode,key){return transact(actorId,'field_state',key,async(c,a)=>{lead(a);
@@ -207,6 +209,7 @@ export async function closeField(actorId,id,mode,key){return transact(actorId,'f
   const rows=(await c.query("UPDATE match_ops SET status='paused',resume_locked=true,reason='Spielfeld geschlossen',version=version+1 WHERE field_id=$1 AND status='live' RETURNING game_id",[id])).rows;
   for(const r of rows)if(r.game_id)await c.query("UPDATE games SET status='paused',version=version+1 WHERE id=$1",[r.game_id]);
  }
+ await queuePrivate(c,'approval','Feldstatus geändert · Feld '+id+' · '+mode);
  return {audit:{fieldId:id,mode}};
 });}
 export async function metricAction(actorId,id,subjectId,metric,kind,key){return transact(actorId,'metric_'+kind,key,async(c,a)=>{

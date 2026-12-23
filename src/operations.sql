@@ -189,3 +189,25 @@ ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS live_message bigint;
 ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS live_body text;
 ALTER TABLE staff ADD COLUMN IF NOT EXISTS notify_games boolean NOT NULL DEFAULT true;
 ALTER TABLE bot_match_pins ADD COLUMN IF NOT EXISTS live_widget boolean NOT NULL DEFAULT false;
+
+-- Bot reliability. No Telegram credentials or raw authentication payloads.
+CREATE TABLE IF NOT EXISTS mini_used(fingerprint text PRIMARY KEY, expires_at timestamptz NOT NULL);
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS auth_epoch int NOT NULL DEFAULT 0;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS notification_prefs jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS binding_id uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE TABLE IF NOT EXISTS tg_receipts(
+ job text PRIMARY KEY, completed timestamptz NOT NULL DEFAULT now(), result jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_drafts(
+ actor_id bigint PRIMARY KEY REFERENCES staff(telegram_id) ON DELETE CASCADE,
+ role text NOT NULL, epoch int NOT NULL, route text NOT NULL, snapshot jsonb NOT NULL, expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tg_outbox(
+ id bigserial PRIMARY KEY, chat bigint NOT NULL, category text NOT NULL,
+ binding uuid, role text, epoch int, body text NOT NULL, match_id int REFERENCES match_ops(id) ON DELETE CASCADE,
+ version int, state text NOT NULL DEFAULT 'pending', attempts int NOT NULL DEFAULT 0,
+ due timestamptz NOT NULL DEFAULT now(),created timestamptz NOT NULL DEFAULT now(),
+ error_code text, message_id bigint
+);
+CREATE INDEX IF NOT EXISTS tg_due ON tg_outbox(due,id) WHERE state='pending';
+CREATE INDEX IF NOT EXISTS tg_order ON tg_outbox(chat,id) WHERE state IN ('pending','sending');

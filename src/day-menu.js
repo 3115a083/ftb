@@ -72,6 +72,7 @@ export async function dayMenu({
   }
   if (action === "person")
     return ask(chat, id, {
+      resumeRoute: "day:person",
       title: "Spieler hinzufügen",
       cancelTo: "team_menu",
       fields: [{ key: "names", label: "Sende einen Namen oder eine Liste mit mehreren Namen.", hint: "Ein Name pro Zeile oder durch Kommas getrennt. Max\nAnna\nRobin", parse: value => {parseTurboPlayers(value);return value;} }],
@@ -262,6 +263,7 @@ export async function dayMenu({
       });
   }
   return ask(chat, id, {
+    resumeRoute: ["day","play",date,profile,past?"past":"live"].join(":"),
     title: displayDate(date) + " · " + levels[profile],
     fields,
     initial,

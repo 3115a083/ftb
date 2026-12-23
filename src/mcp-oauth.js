@@ -13,7 +13,9 @@ const cookieName = '__Host-ftb-mcp';
 const cookie = (req) => /(?:^|;\s*)__Host-ftb-mcp=([\w-]{43})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 const adminCheck = `AND EXISTS(SELECT 1 FROM staff s WHERE s.telegram_id=admin_id AND s.role='admin')
   AND EXISTS(SELECT 1 FROM event_control WHERE mode='turbo')`;
-const page = (res, body, status=200) => res.status(status).type('html').send(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FTB · MCP-Zugang</title><style>body{font:1rem system-ui;max-width:36rem;margin:8vh auto;padding:1.2rem;color-scheme:light dark;background:#f5f5f5;color:#171717}main{background:#fff;border:1px solid #dedede;border-radius:12px;padding:1.5rem}@media(prefers-color-scheme:dark){body{background:#101010;color:#f5f5f5}main{background:#1b1b1b;border-color:#383838}}a,button{display:inline-block;padding:.8rem 1rem;margin:.5rem 0;border:0;border-radius:.5rem;background:#166534;color:white;font:inherit;text-decoration:none;cursor:pointer}code{font-size:1.2rem}p{line-height:1.6}</style></head><body><main><h1>FTB Turbo</h1>${body}</main></body></html>`);
+// A no-referrer document submits HTML forms with Origin: null. Keep
+// the exact origin check and never send the OAuth query in Referer.
+const page = (res, body, status=200) => res.status(status).set({'Referrer-Policy':'strict-origin','Cache-Control':'no-store'}).type('html').send(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FTB · MCP-Zugang</title><style>body{font:1rem system-ui;max-width:36rem;margin:8vh auto;padding:1.2rem;color-scheme:light dark;background:#f5f5f5;color:#171717}main{background:#fff;border:1px solid #dedede;border-radius:12px;padding:1.5rem}@media(prefers-color-scheme:dark){body{background:#101010;color:#f5f5f5}main{background:#1b1b1b;border-color:#383838}}a,button{display:inline-block;padding:.8rem 1rem;margin:.5rem 0;border:0;border-radius:.5rem;background:#166534;color:white;font:inherit;text-decoration:none;cursor:pointer}code{font-size:1.2rem}p{line-height:1.6}</style></head><body><main><h1>FTB Turbo</h1>${body}</main></body></html>`);
 
 export function installTelegramOAuth(app, env, origin, scopes, {getBotName = async () => (await remoteBot().getMe()).username} = {}) {
   const resource=origin+'/mcp', admin=String(env.MCP_ADMIN_ID);
@@ -57,7 +59,7 @@ export function installTelegramOAuth(app, env, origin, scopes, {getBotName = asy
     clientsStore:clientStore,
     async authorize(client, params, res) {
       checkResource(params.resource);
-      const selected=pickScopes(params.scopes);
+      const selected=pickScopes(params.scopes?.length?params.scopes:['stats:read']);
       if(!allowedRedirect(params.redirectUri)||!/^[-_A-Za-z0-9]{43}$/.test(params.codeChallenge)||String(params.state||'').length>1024) throw new InvalidRequestError('Ungültige OAuth-Anfrage.');
       const username=await getBotName();
       if(!/^[A-Za-z0-9_]{5,32}$/.test(username||'')) throw Error('Telegram nicht erreichbar');
@@ -121,7 +123,9 @@ export function installTelegramOAuth(app, env, origin, scopes, {getBotName = asy
   app.post('/oauth/complete', express.urlencoded({extended:false,limit:'4kb'}), async(req,res)=>{
     res.set('Cache-Control','no-store');
     const token=req.body?.token, binding=cookie(req);
-    if(!validToken(token)||!binding||req.headers.origin!==origin) return page(res,'<p>Anmeldung ungültig. Bitte neu starten.</p>',403);
+    if(req.headers.origin!==origin)return page(res,'<p>Browser-Herkunft nicht bestätigt. Bitte den ursprünglichen Anmeldetab verwenden.</p>',403);
+    if(!binding)return page(res,'<p>Anmelde-Cookie fehlt oder ist abgelaufen. Bitte im selben Browser neu starten und innerhalb von fünf Minuten bestätigen.</p>',403);
+    if(!validToken(token))return page(res,'<p>Ungültige Anfrage. Anmeldung in ChatGPT neu starten.</p>',403);
     const code=fresh(), args=[tokenHash(token),tokenHash(binding),admin,origin];
     const row=(await db.query(`SELECT redirect_uri,state,approved FROM mcp_consent WHERE token_hash=$1 AND binding_hash=$2 AND admin_id=$3 AND origin=$4 AND expires_at>now() ${adminCheck}`,args)).rows[0];
     if(!row||!allowedRedirect(row.redirect_uri)) return page(res,'<p>Anmeldung abgelaufen oder nicht erlaubt.</p>',403);
@@ -137,6 +141,7 @@ export function installTelegramOAuth(app, env, origin, scopes, {getBotName = asy
     if(row.state) redirect.searchParams.set('state',row.state);
     return res.redirect(303,redirect.href);
   });
+  app.use(['/authorize','/token','/register','/revoke'],(req,res,next)=>{res.set('Cache-Control','no-store');next()});
   app.use(mcpAuthRouter({provider,issuerUrl:new URL(origin),resourceServerUrl:new URL(resource),scopesSupported:scopes,resourceName:'FTB Turbo',clientRegistrationOptions:{clientSecretExpirySeconds:0}}));
   return provider;
 }

@@ -13,7 +13,7 @@ export async function groupState(chatId){
 }
 export async function telegramHeading(text){
  const title=(await db.query('SELECT title FROM settings WHERE id=1')).rows[0]?.title||'FTB';
- return `[${String(title).replace(/[\r\n]/g,' ').slice(0,120)}]\n${text}`.slice(0,4050);
+ return `[${String(title).replace(/[\r\n]/g,' ').slice(0,120)}]\n${text}`;
 }
 const hash=v=>createHash('sha256').update(v).digest('hex');
 export const telegramName=user=>user?.username?'@'+user.username:[user?.first_name,user?.last_name].filter(Boolean).join(' ').slice(0,100)||null;
