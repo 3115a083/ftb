@@ -135,8 +135,9 @@ export function createMcpApp(
       });
     const year = z
       .string()
-      .regex(/^(all|20\d\d|21\d\d)$/)
+      .regex(/^(all|20\d\d|21\d\d|2200)$/)
       .optional();
+    const filters = {year,day:z.iso.date().optional(),from:z.iso.date().optional(),to:z.iso.date().optional(),s:z.number().int().positive().optional()};
     const label = (p) => (pseudo ? "Spieler " + p.id : p.name);
     if (permissions.includes("stats:read")) {
       register(
@@ -153,7 +154,7 @@ export function createMcpApp(
       register(
         "standings",
         "Jahreswertung nach Spieltag",
-        { year, day: z.iso.date().optional() },
+        filters,
         async (args) => {
           const stats = await turboStats(null, db, args);
           return stats.rows.map(({ public_path, ...r }) => ({
@@ -165,9 +166,9 @@ export function createMcpApp(
       register(
         "form",
         "Form und direkte Vergleiche",
-        { person: z.number().int().positive(), year },
-        async ({ person, year }) => {
-          const x = await insights(person, { year });
+        { person: z.number().int().positive(), ...filters },
+        async ({ person, ...period }) => {
+          const { history, ...x } = await insights(person, period);
           for (const p of [...x.withYou, ...x.against]) p.name = label(p);
           return x;
         },

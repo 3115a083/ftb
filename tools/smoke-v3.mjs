@@ -55,7 +55,29 @@ try{
  const liveGame=await createTurbo(1,{sessionId:session.id,sideA:[{personId:other.id}],sideB:[{personId:person.id},{guestName:'Gast aktuell'}]},'smoke-new');await matchAction(1,liveGame.id,'assign',{fieldId:field.id,helperId:'1'},'smoke-new-assign');await matchAction(1,liveGame.id,'start',{},'smoke-new-start');const liveRoster=(await getMatch(liveGame.id)).roster;await metricAction(1,liveGame.id,liveRoster[0].id,'hits','add','smoke-new-hit');
  await page.reload();await page.getByText('Werte vorläufig',{exact:false}).first().waitFor();assert.ok(await page.locator('#favorite-matches .match:not([hidden])').count());await page.screenshot({path:new URL('../test-artifacts/live-mobile-dark.png',import.meta.url).pathname,fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await page.goto(base+'/personen/'+person.id);assert.ok(!/\/personen\/\d+$/.test(new URL(page.url()).pathname));await page.getByRole('heading',{name:'Spielhistorie'}).waitFor();await page.screenshot({path:new URL('../test-artifacts/person-mobile-dark.png',import.meta.url).pathname,fullPage:true});
- await page.goto(base+'/statistik?year=2025');assert.match(await page.locator('tbody').innerText(),/Noch keine freigegebenen/);await page.goto(base+'/statistik');assert.equal(await page.locator('tbody tr').count(),2);assert.match(await page.locator('main h3').first().innerText(),/^Jahresrangliste/);assert.equal(await page.locator('select[name=s] option[value=gesamt]').innerText(),'Alle Spiele');
+ await page.goto(base+'/statistik?year=2025');assert.match(await page.locator('tbody').innerText(),/Noch keine freigegebenen/);await page.goto(base+'/statistik');assert.equal(await page.locator('tbody tr').count(),2);assert.match(await page.locator('main h3').first().innerText(),/^Jahresrangliste/);await page.getByText('Zeitraum und Sitzung ändern').click();assert.equal(await page.locator('select[name=s] option[value=gesamt]').innerText(),'Alle Spiele');
+ await page.setViewportSize({width:360,height:800});
+ for(const theme of ['light','dark']){
+  await page.evaluate(t=>window.ftbTheme.set(t),theme);
+  for(const view of ['overview','ranking','people','pairs','records']){
+   await page.goto(base+'/statistik?view='+view);
+   await page.locator('.stat-nav [aria-current=page]').waitFor();
+   assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),view+' overflow');
+   if(view==='ranking'){
+    assert.ok(await page.locator('.stat-table thead').evaluate(el=>el.offsetHeight<100),'Readable column labels');
+    const search=page.getByRole('searchbox',{name:'Person suchen'});
+    await search.fill('Robin');await search.press('Enter');
+    await page.waitForURL(/q=Robin/);
+    assert.equal(await page.locator('tbody tr').count(),1);
+    await page.locator('thead a').nth(1).click();
+    await page.waitForURL(/sort=name/);
+    assert.equal(await page.locator('tbody tr td').first().innerText(),'2');
+   }
+   if(view==='pairs')assert.equal(await page.getByRole('region',{name:'Gegner'}).count(),1);
+  }
+ }
+ await page.setViewportSize({width:390,height:844});
  await page.goto(base+'/?display=1');await page.locator('body.stadium #live-fields').waitFor({state:'attached'});assert.equal(await page.locator('nav').isVisible(),false);await page.getByRole('link',{name:'Zurück',exact:true}).first().click();await page.locator('nav').waitFor({state:'attached'});
  const {configureSite}=await import('../src/site-control.js');await configureSite(1,{password:'Browser test password!',methods:['password']},'smoke-site');await page.goto(base+'/statistik');await page.waitForURL(url=>url.pathname==='/login');await page.getByLabel('Seitenpasswort',{exact:true}).fill('Browser test password!');await page.getByLabel('30 Tage angemeldet bleiben').check();const [loginResponse]=await Promise.all([page.waitForResponse(r=>r.url()===base+'/login'&&r.request().method()==='POST'),page.getByRole('button',{name:'Anmelden',exact:true}).click()]);if(loginResponse.status()!==303){const request=loginResponse.request(),fields=new URLSearchParams(request.postData()),headers=await request.allHeaders(),token=fields.get('csrf');console.log('Login guard diagnostics:',{origin:headers.origin,expected:base,tokenPresent:Boolean(token),tokenInSentCookie:(headers.cookie||'').includes('ftb-csrf='+token),contentType:headers['content-type']});assert.fail('Login response '+loginResponse.status()+': '+(await loginResponse.text()).slice(0,400));}await page.waitForURL(base+'/statistik');const sessionCookie=(await page.context().cookies()).find(c=>c.name==='ftb-session');assert.ok(sessionCookie?.httpOnly);await configureSite(1,{minGames:2},'smoke-ranking-update');await page.reload();await page.getByRole('heading',{name:'Gäste gemeinsam'}).waitFor();
  for(const width of [320,390,768,1440]){

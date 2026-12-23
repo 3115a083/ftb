@@ -106,3 +106,11 @@ In Teamturnieren gibt es vor dem Spielstart die Aktion **Gäste für dieses Spie
 5. `/ftb_trennen@BOTNAME` trennt die Gruppe. Auch das ist auf die Turnierleitung begrenzt.
 
 Ersetze `BOTNAME` durch den tatsächlichen Botnamen. Die explizite @Adressierung funktioniert auch bei aktivierter Telegram-Gruppen-Privatsphäre und mehreren Bots. Für das Löschen des Verbindungscodes kann Telegram zusätzliche Gruppenrechte verlangen. Gruppen sind reine Anzeigekanäle: Administration, Helferanmeldung, Website-Anmeldung und Ergebniskorrekturen bleiben privat. Die Freigabe einer Gruppe erlaubt ihren Mitgliedern die dort veröffentlichten Statistiken auch dann, wenn die Website separat geschützt ist. Ein gemeinsamer Gateway-Bot ordnet eine Gruppe genau einer Instanz zu. Vor einem Wechsel die bestehende Verbindung trennen.
+
+## Live-Karte und Statistik im Chat
+
+Sende `/live` oder `/statistik` im privaten Chat. Die Befehle lassen offene Eingaben bestehen. Das zugeordnete Thema bestimmt die Instanz, sonst gilt die letzte Auswahl unter `/instanzen`. Ohne Auswahl fragt der Bot nach. Du brauchst eine aktive Rolle in der Instanz. Ein Gruppenmitglied kann die Karten einer verbundenen Gruppe sehen. Die Mini App prüft die persönlichen Rechte erneut.
+
+`/live` aktualisiert die vorhandene Karte. Im privaten Chat gilt das bis zum Neustart oder bis die Karte aus dem Cache fällt. In verbundenen Gruppen aktiviert die Leitung mit `/updates an` zusätzlich automatische Änderungen.
+
+`/statistik` zeigt im Turbo-Modus bis zu zwölf Personen der Wertung. Beispiele für Filter nach der Instanzauswahl sind `/statistik year=2026`, `/statistik day=2026-04-15`, `/statistik s=12 year=all` und `/statistik from=2025-11-01 to=2026-03-31`. Für Teamturniere zeigt der Bot die Gruppentabellen.

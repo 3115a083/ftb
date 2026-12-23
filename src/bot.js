@@ -494,10 +494,28 @@ export function createBotController(bot,{username}={}){
   throw Error('Aktion nicht verfügbar. Bitte /start öffnen.');
  }
  async function message(m){
+  const query=/^\/(live|statistik)(?:@(\w+))?(?:\s+(.*))?$/s.exec((m.text||'').trim());
+  if(query&&(privateMessage(m)||isGroup(m.chat))){
+   if(query[2]&&username&&query[2].toLowerCase()!==username.toLowerCase())return;
+   const chat=m.chat.id,options=m.message_thread_id?{message_thread_id:m.message_thread_id}:{};
+   const reply=async text=>bot.sendMessage(chat,await telegramHeading(text),options);
+   try{
+    if(isGroup(m.chat)){
+     if(!await groupState(chat))return reply('Diese Gruppe ist nicht verbunden.');
+    }else if(String(chat)!==String(m.from.id)||!await actor(m.from.id))return reply('Keine Berechtigung für diese Instanz. Bitte die Leitung um Zugang.');
+    if(query[1]==='live')return await liveCard(bot,username,chat,true,options);
+    const filter={};
+    for(const part of (query[3]||'').split(/\s+/).filter(Boolean)){
+     const pair=/^(year|day|from|to|s)=(\d{4}-\d{2}-\d{2}|\d{1,9}|all)$/.exec(part);
+     if(!pair)return reply('Beispiel: /statistik year=all from=2026-01-01 to=2026-06-30');
+     filter[pair[1]]=pair[2];
+    }
+    return await reply((await groupStatistics(filter)).slice(0,3800));
+   }catch{return reply('Abruf fehlgeschlagen. Prüfe Zeitraum und Sitzung oder versuche es später erneut.').catch(()=>{});}
+  }
   if(isGroup(m.chat)){
    const addressed=/^\/\w+@(\w+)/.exec(m.text||'')?.[1];if(username&&addressed&&addressed.toLowerCase()!==username.toLowerCase())return;
    const command=/^\/(ftb|spiele|abbrechen|ftb_eingabe)(?:@\w+)?(?:\s+([\s\S]*))?$/.exec(m.text||'');
-   if(/^\/live(?:@\w+)?$/.test(m.text||'')&&await groupState(m.chat.id))return liveCard(bot,username,m.chat.id,true);
    if(!command)return groupMessage(bot,m);
    const id=m.from?.id,chat=m.chat.id,state=await groupState(chat);
    if(!state?.control_enabled||!await actor(id))return;
@@ -541,6 +559,6 @@ export async function startBot(){
  const remote=Boolean(process.env.BOT_GATEWAY_URL),bot=remote?remoteBot():new TelegramBot(process.env.TELEGRAM_BOT_TOKEN,{polling:false});
  let me;try{me=await bot.getMe();}catch{throw Error('Bot-Verbindung fehlgeschlagen. Token und Gateway prüfen.');}
  const controller=createBotController(bot,{username:me.username});
- if(!remote){bot.on('callback_query',controller.onCallback);bot.on('message',controller.onMessage);bot.on('polling_error',()=>console.error('Telegram-Verbindung fehlgeschlagen.'));await bot.setMyCommands([{command:'start',description:'Übersicht und offene Aufgaben'},{command:'spiele',description:'Meine Spiele'},{command:'turnier',description:'Turnier verwalten'},{command:'verwaltung',description:'Zugänge & Einstellungen'},{command:'abbrechen',description:'Dialog verwerfen'}]).catch(()=>{});await bot.startPolling();}
+ if(!remote){bot.on('callback_query',controller.onCallback);bot.on('message',controller.onMessage);bot.on('polling_error',()=>console.error('Telegram-Verbindung fehlgeschlagen.'));await bot.setMyCommands([{command:'live',description:'Laufende Spiele'},{command:'statistik',description:'Freigegebene Ergebnisse'},{command:'start',description:'Übersicht und offene Aufgaben'},{command:'spiele',description:'Meine Spiele'},{command:'turnier',description:'Turnier verwalten'},{command:'verwaltung',description:'Zugänge & Einstellungen'},{command:'abbrechen',description:'Dialog verwerfen'}]).catch(()=>{});await bot.startPolling();}
  listenLive(bot,me.username);void controller.refreshPins().catch(()=>{});return {bot,controller,username:me.username};
 }

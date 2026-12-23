@@ -858,3 +858,73 @@ test('Pinned shortcut survives gateway callback expiry and is bound to the priva
   assert.equal((await rpc('unpinChatMessage',[3,{message_id:7}])).status,200);assert.equal(calls.length,2);
  }finally{await new Promise(r=>server.close(r));}
 });
+
+test('Private live and statistics preserve drafts, verify access and edit the same topic card',async()=>{
+ await fixture();
+ const sent=[],edits=[];
+ let fail=false;
+ const controller=createBotController({
+  sendMessage:async(chat,text,opts)=>{sent.push({chat,text,opts});return {message_id:sent.length};},
+  editMessageText:async(text,opts)=>{edits.push(opts);if(fail)throw Error('sensitive API failure');},
+  deleteMessage:async()=>{}
+ },{username:'FtbBot'});
+ const draft={expires:Date.now()+60000,step:1};
+ controller.drafts.set('1',draft);
+ const run=(text,id=1,chat=id,thread=33)=>controller.onMessage({from:{id},chat:{id:chat,type:chat<0?'supergroup':'private'},message_thread_id:thread,text});
+ await run('/live@OtherBot');assert.equal(sent.length,0);
+ await run('/live@FtbBot');assert.match(sent[0].text,/Alice/);assert.equal(sent[0].opts.message_thread_id,33);
+ await run('/live');assert.equal(sent.length,1);assert.equal(edits[0].message_id,1);
+ await run('/live',1,1,55);assert.equal(sent[1].opts.message_thread_id,55);
+ await run('/statistik@FtbBot');assert.match(sent.at(-1).text,/Jahresrangliste/);
+ await run('/live',8);assert.match(sent.at(-1).text,/Berechtigung/);
+ await run('/statistik',1,-21);assert.match(sent.at(-1).text,/nicht verbunden/);
+ fail=true;await run('/live');assert.match(sent.at(-1).text,/Abruf fehlgeschlagen/);assert.doesNotMatch(sent.at(-1).text,/sensitive/);
+ assert.equal(controller.drafts.get('1'),draft);assert.equal(draft.step,1);
+});
+
+test('Private topics override last selection without routing unknown topics to that selection',async()=>{
+ const {createGateway}=await import('../src/gateway.js');
+ const prev=process.env.FTB_TOPICS;process.env.FTB_TOPICS='1';
+ try{
+  const calls=[],sent=[];
+  const gateway=await createGateway({pool:db,instances:['one','two'].map(id=>({id,name:id,url:'http://'+id})),bot:{
+   sendMessage:async(c,t,opts)=>sent.push(opts),answerCallbackQuery:async()=>{}
+  },request:async(url,o)=>{calls.push([url,JSON.parse(o.body).payload.text]);return {ok:true};}});
+  const m={chat:{type:'private',id:727},from:{id:727},text:'/live@FtbBot'};
+  await gateway.onMessage(m);
+  const data=sent[0].reply_markup.inline_keyboard[0][0].callback_data;
+  await gateway.onCallback({id:'select',from:m.from,message:{chat:m.chat},data});
+  assert.deepEqual(calls[0],['http://one/internal/update','/live']);
+  await db.query("INSERT INTO ftb_topics VALUES(727,'two',41,'Topic')");
+  await gateway.onMessage({...m,message_thread_id:41});assert.match(calls.at(-1)[0],/two/);
+  await gateway.onMessage({...m,message_thread_id:42});assert.equal(calls.length,2);
+  await gateway.onMessage(m);assert.match(calls.at(-1)[0],/one/);
+ }finally{if(prev===undefined)delete process.env.FTB_TOPICS;else process.env.FTB_TOPICS=prev;}
+});
+
+test('Date intervals, sessions, coverage, opponents and monthly gaps use the same finished games',async()=>{
+ const {alice,bob}=await fixture();
+ const {gameData,profile}=await import('../src/insights.js');
+ const {months}=await import('../src/dashboard.js');
+ const filter={from:'2020-01-01',to:'2020-03-31'};
+ for(const [date,winner,values] of [['2020-01-01','A',{hits:3,misses:1,received:0}],['2020-01-01','B',{hits:5}],['2020-03-31','A',{hits:1,misses:5}],['2020-04-01','B',{hits:10,misses:0}]]){
+  await saveGame(1,{date,winner,a:[alice.id],b:[bob.id],profile:'advanced',values:{0:values}},key());
+ }
+ const data=await turboStats(null,db,filter,true),games=gameData(data),x=profile(games,alice.id);
+ assert.deepEqual(months(games,data.period).map(m=>m.value),[2,0,1]);
+ assert.equal(x.games,3);assert.equal(x.attempts,10);assert.equal(x.hits,4);assert.equal(x.covered,2);
+ assert.equal(x.longest,null);assert.equal(x.against[0].wins,2);
+ assert.equal(data.rows[0].metrics.received,0);assert.equal(data.rows[1].metrics.received,null);
+ const s=(await dayInfo('2020-03-31')).session_id;
+ assert.equal((await insights(alice.id,{...filter,s})).games,1);
+ await assert.rejects(()=>turboStats(null,db,{from:filter.to,to:filter.from}),/Zeitraum/);
+ await loginServer(async base=>{
+  const params=new URLSearchParams({...filter,s});
+  const html=await fetch(base+'/statistik?'+params).then(r=>r.text());
+  assert.match(html,/Alice/);assert.ok(html.includes('s='+s+'&amp;year=all'));
+  const detail=await fetch(base+'/personen/'+alice.id+'?'+params).then(r=>r.text());
+  assert.match(detail,/1 von 6 erfassten Würfen/);assert.doesNotMatch(detail.split("<h2>Spielhistorie</h2>").at(-1),/01\.01\.20/);
+  const csv=await fetch(base+'/statistik/'+s+'.csv?'+params).then(r=>r.text());
+  assert.match(csv,/"Alice";"1";"1";"0"/);
+ });
+});
