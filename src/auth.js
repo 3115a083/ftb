@@ -1,3 +1,4 @@
+import {queuePrivate} from './notifications.js';
 import { telegramName } from './groups.js';
 import { randomBytes, scrypt as derive, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -49,6 +50,7 @@ export async function requestAdmission(user,password) {
    const existing=(await c.query('SELECT role FROM staff WHERE telegram_id=$1',[id])).rows[0];
    if(existing&&existing.role!=='revoked')return true;
    await c.query("INSERT INTO join_requests(telegram_id,display_name,password_epoch) VALUES($1,$2,$3) ON CONFLICT(telegram_id) DO UPDATE SET display_name=EXCLUDED.display_name,password_epoch=EXCLUDED.password_epoch,status='pending',created_at=now()",[id,cleanName(telegramName(user)||'Helfer'),permit.epoch]);
+   await queuePrivate(c,'approval','Neue Beitrittsanfrage. Bitte Person prüfen und freigeben.');
    return true;
   }
   const l=(await c.query('SELECT count FROM login_limits WHERE key=$1',[id])).rows[0];
@@ -71,7 +73,13 @@ export async function changeRole(actor,target,role,requestId) {
   const old=(await c.query('SELECT * FROM staff WHERE telegram_id=$1',[String(target)])).rows[0];requireThat(old,'Person fehlt.');
   requireThat(a.role==='admin'||(a.role==='lead'&&old.role==='helper'&&role==='revoked'),'Nur Administratoren vergeben Leitungsrechte.');
   if(old.role==='admin'&&role!=='admin')requireThat(Number((await c.query("SELECT count(*) n FROM staff WHERE role='admin'")).rows[0].n)>1,'Der letzte Administrator muss erhalten bleiben.');
-  await c.query('UPDATE staff SET role=$1 WHERE telegram_id=$2',[role,String(target)]);
+  if(old.role!==role){
+   await c.query('UPDATE staff SET role=$1,auth_epoch=auth_epoch+1 WHERE telegram_id=$2',[role,String(target)]);
+   await c.query('DELETE FROM bot_drafts WHERE actor_id=$1',[target]);
+   if(old.role==='admin'){
+    for(const table of ['mcp_consent','mcp_codes','mcp_grants'])await c.query('DELETE FROM '+table+' WHERE admin_id=$1',[target]);
+   }
+  }
   if(role==='revoked')await c.query('UPDATE site_accounts SET version=version+1 WHERE telegram_id=$1 AND team_member',[String(target)]);
   return {audit:{target:String(target),before:old.role,after:role}};
  });

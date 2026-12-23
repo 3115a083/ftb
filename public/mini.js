@@ -1,6 +1,11 @@
 const tg=window.Telegram?.WebApp,root=document.querySelector('main');
 let state={},busy=false,timer,watcher;
 const el=(tag,text,parent=root)=>{const node=document.createElement(tag);node.textContent=text;parent.append(node);return node};
+const connection=document.createElement('aside');
+connection.setAttribute('role','status');root.before(connection);
+function offline(){connection.textContent='Offline. Änderungen erst nach dem Abgleich eingeben.'}
+window.addEventListener('offline',offline);
+window.addEventListener('online',()=>{if(!busy&&state.token)request({action:'refresh'})});
 function theme(mode){document.documentElement.className=mode;tg?.setHeaderColor?.(mode==='dark'?'#101012':'#f4f5f8')}
 function draw(){
  const y=scrollY;
@@ -63,12 +68,17 @@ async function watch(){
 async function request(payload){
  if(busy)return;root.setAttribute('aria-busy','true');busy=true;watcher?.abort();clearTimeout(timer);
  try{
-  const r=await fetch('/app/api',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(state.token||'')},body:JSON.stringify({...payload,revision:state.revision})});
+  const r=await fetch('/app/api',{method:'POST',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+(state.token||'')},body:JSON.stringify({...payload,revision:state.revision})});
   if(!r.ok)throw Error(String(r.status));
   const next=await r.json();
-  state=next;draw();if(payload.action!=='refresh'&&!state.live)scrollTo(0,0);
+  connection.textContent='';state=next;draw();if(payload.action!=='refresh'&&!state.live)scrollTo(0,0);
   if(!state.notice&&payload.action&&payload.action!=='refresh'&&!state.text.includes('⚠'))tg.HapticFeedback?.selectionChanged();
- }catch(e){root.replaceChildren();el('article',e.message==='403'?'Zugang fehlt oder Sitzung abgelaufen. Bitte über Telegram erneut öffnen.':'Verbindung unterbrochen. Bitte vor erneuter Eingabe den Spielstand prüfen.');return}
+ }catch(e){root.replaceChildren();
+ if(state.token&&e.message!=='403'){
+  connection.textContent='Aktion unbestätigt. Bitte den aktuellen Stand prüfen.';
+  el('button','Stand neu laden').onclick=()=>request({action:'refresh'});
+ }
+ el('article',e.message==='403'?'Zugang fehlt oder Sitzung abgelaufen. Bitte über Telegram erneut öffnen.':'Verbindung unterbrochen. Bitte vor erneuter Eingabe den Spielstand prüfen.');return}
  finally{busy=false;root.removeAttribute('aria-busy')}
  if(state.live&&!document.hidden)timer=setTimeout(watch,500);
 }

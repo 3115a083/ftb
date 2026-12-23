@@ -50,7 +50,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  void connect();
  process.on('SIGTERM',async()=>{
   stopping=true;clearTimeout(retry);
-  await runningBot?.bot.stopPolling?.({cancel:true});
+  await runningBot?.stop();
   server.close(async()=>{await db.end();process.exit(0);});
  });
 }

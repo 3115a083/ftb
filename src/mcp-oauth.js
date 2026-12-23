@@ -59,7 +59,7 @@ export function installTelegramOAuth(app, env, origin, scopes, {getBotName = asy
     clientsStore:clientStore,
     async authorize(client, params, res) {
       checkResource(params.resource);
-      const selected=pickScopes(params.scopes);
+      const selected=pickScopes(params.scopes?.length?params.scopes:['stats:read']);
       if(!allowedRedirect(params.redirectUri)||!/^[-_A-Za-z0-9]{43}$/.test(params.codeChallenge)||String(params.state||'').length>1024) throw new InvalidRequestError('Ungültige OAuth-Anfrage.');
       const username=await getBotName();
       if(!/^[A-Za-z0-9_]{5,32}$/.test(username||'')) throw Error('Telegram nicht erreichbar');
@@ -123,7 +123,9 @@ export function installTelegramOAuth(app, env, origin, scopes, {getBotName = asy
   app.post('/oauth/complete', express.urlencoded({extended:false,limit:'4kb'}), async(req,res)=>{
     res.set('Cache-Control','no-store');
     const token=req.body?.token, binding=cookie(req);
-    if(!validToken(token)||!binding||req.headers.origin!==origin) return page(res,'<p>Anmeldung ungültig. Bitte neu starten.</p>',403);
+    if(req.headers.origin!==origin)return page(res,'<p>Browser-Herkunft nicht bestätigt. Bitte den ursprünglichen Anmeldetab verwenden.</p>',403);
+    if(!binding)return page(res,'<p>Anmelde-Cookie fehlt oder ist abgelaufen. Bitte im selben Browser neu starten und innerhalb von fünf Minuten bestätigen.</p>',403);
+    if(!validToken(token))return page(res,'<p>Ungültige Anfrage. Anmeldung in ChatGPT neu starten.</p>',403);
     const code=fresh(), args=[tokenHash(token),tokenHash(binding),admin,origin];
     const row=(await db.query(`SELECT redirect_uri,state,approved FROM mcp_consent WHERE token_hash=$1 AND binding_hash=$2 AND admin_id=$3 AND origin=$4 AND expires_at>now() ${adminCheck}`,args)).rows[0];
     if(!row||!allowedRedirect(row.redirect_uri)) return page(res,'<p>Anmeldung abgelaufen oder nicht erlaubt.</p>',403);
@@ -139,6 +141,7 @@ export function installTelegramOAuth(app, env, origin, scopes, {getBotName = asy
     if(row.state) redirect.searchParams.set('state',row.state);
     return res.redirect(303,redirect.href);
   });
+  app.use(['/authorize','/token','/register','/revoke'],(req,res,next)=>{res.set('Cache-Control','no-store');next()});
   app.use(mcpAuthRouter({provider,issuerUrl:new URL(origin),resourceServerUrl:new URL(resource),scopesSupported:scopes,resourceName:'FTB Turbo',clientRegistrationOptions:{clientSecretExpirySeconds:0}}));
   return provider;
 }
