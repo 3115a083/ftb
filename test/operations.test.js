@@ -598,6 +598,11 @@ test('Integrated OAuth: DCR, Telegram consent, bound browser, PKCE, refresh and 
   const auth=await fetch(base+'/authorize?'+new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource,scope:'stats:read imports:draft',state:'test-state'}),{redirect:'manual'});
   assert.equal(auth.status,200);const html=await auth.text();const token=/start=mcp_turbo_([\w-]{32})/.exec(html)[1];const cookie=cookiePair(auth);
   assert.match(auth.headers.get('set-cookie'),/Secure/);
+  assert.equal(auth.headers.get('referrer-policy'),'strict-origin');
+  for(const other of ['null','https://other.example',undefined]){
+   const refused=await call('/oauth/complete',{token},{cookie,...(other?{origin:other}:{})});
+   assert.equal(refused.status,403);
+  }
   const complete=(c=cookie)=>call('/oauth/complete',{token},{cookie:c,origin});
   assert.equal((await complete('')).status,403);assert.match(await (await complete()).text(),/fehlt noch/);
   let msg;const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return {message_id:1};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});

@@ -114,3 +114,4 @@ try{
  assert.deepEqual(errors,[]);console.log('OK: desktop/mobile, escaping, PDF/CSV downloads, live counters, guest aggregation and approval workflow');
 }catch(e){if(browser){const p=browser.contexts()[0]?.pages()[0];if(p){console.log('Browser failure URL:',p.url());console.log('Browser failure page:',(await p.locator('body').innerText()).slice(0,1200));console.log('Cookie metadata:',(await p.context().cookies()).map(({name,domain,path,httpOnly,secure,sameSite,expires})=>({name,domain,path,httpOnly,secure,sameSite,expires})));await p.screenshot({path:new URL('../test-artifacts/browser-failure.png',import.meta.url).pathname,fullPage:true});}}throw e;}finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));await new Promise(resolve=>demo.close(resolve));await stop();}
 await import('./mini-smoke.mjs');
+await import('./oauth-smoke.mjs');
