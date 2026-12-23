@@ -47,7 +47,7 @@ export function installMini(app,current){
     if(first&&!/^(metric|subject|match):/.test(s.view))s.view='match:'+first.split(':')[1];
     s.screen={text,rows,revision:key()};
    };
-   const bridge={...runtime.bot,mini:true,sendDocument:async(...args)=>{await runtime.bot.sendDocument(...args);await capture(user.id,'[FTB]\nDatei im privaten Bot-Chat gesendet.',{reply_markup:{inline_keyboard:[[{text:'Übersicht',callback_data:'home'}]]}})},sendMessage:capture,editMessageText:(text,o)=>capture(o.chat_id,text,o),answerCallbackQuery:async()=>{},deleteMessage:async()=>{}};
+   const bridge={...runtime.bot,mini:true,sendDocument:async(...args)=>{await runtime.bot.sendDocument(...args);await capture(user.id,'[FTB]\nDatei im privaten Bot-Chat gesendet.',{reply_markup:{inline_keyboard:[[{text:'Übersicht',callback_data:'home'}]]}})},sendMessage:capture,editMessageText:(text,o)=>capture(o.chat_id,text,o),answerCallbackQuery:async(_,opts)=>{if(opts?.text)s.notice=opts.text},deleteMessage:async()=>{}};
    s.controller=createBotController(bridge,{username:runtime.username});
    sessions.set(token,s);
   }
@@ -82,7 +82,7 @@ export function installMini(app,current){
    if(!s.screen)return res.sendStatus(409);
    s.screen.revision=key();
    const draft=s.controller.drafts.get(String(s.id)),field=draft?.fields[draft.step];
-   res.json({...s.screen,token,form:!!draft,input:field&&!field.choices?(field.secret?'password':field.type==='photo'?'photo':'text'):null,live:/^(match|subject):/.test(s.view)&&!s.controller.drafts.size,home:s.view==='home'});
+   const notice=s.notice;s.notice=null;res.json({...s.screen,notice,token,form:!!draft,input:field&&!field.choices?(field.secret?'password':field.type==='photo'?'photo':'text'):null,live:/^(match|subject):/.test(s.view)&&!s.controller.drafts.size,home:s.view==='home'});
   }finally{s.busy=false;}
  });
 }

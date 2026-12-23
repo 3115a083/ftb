@@ -14,6 +14,7 @@ function draw(){
   const add=el('button','＋',header);add.ariaLabel='Zum Startbildschirm hinzufügen';add.title=add.ariaLabel;add.onclick=()=>tg.addToHomeScreen();
  }
  el('article',body.join('\n'));
+ if(state.notice)el('aside',state.notice);
  const rows=state.rows;
  let back;
  if(rows.length>8&&!state.live){
@@ -66,7 +67,7 @@ async function request(payload){
   if(!r.ok)throw Error(String(r.status));
   const next=await r.json();
   state=next;draw();if(payload.action!=='refresh'&&!state.live)scrollTo(0,0);
-  if(payload.action&&payload.action!=='refresh'&&!state.text.includes('⚠'))tg.HapticFeedback?.selectionChanged();
+  if(!state.notice&&payload.action&&payload.action!=='refresh'&&!state.text.includes('⚠'))tg.HapticFeedback?.selectionChanged();
  }catch(e){root.replaceChildren();el('article',e.message==='403'?'Zugang fehlt oder Sitzung abgelaufen. Bitte über Telegram erneut öffnen.':'Verbindung unterbrochen. Bitte vor erneuter Eingabe den Spielstand prüfen.');return}
  finally{busy=false;root.removeAttribute('aria-busy')}
  if(state.live&&!document.hidden)timer=setTimeout(watch,500);
