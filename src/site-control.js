@@ -2,7 +2,7 @@ import { db } from './db.js';
 import { transact } from './transactions.js';
 import { hashPassword } from './auth.js';
 import { BUSY, cleanName, requireThat, metricList } from './rules.js';
-export async function siteConfig(c=db){return (await c.query('SELECT mode,public_sections,timezone,turbo_min_games,turbo_tiebreakers,site_methods,site_epoch,site_version FROM event_control WHERE id=1')).rows[0];}
+export async function siteConfig(c=db){return (await c.query('SELECT mode,turbo_ranking,public_sections,timezone,turbo_min_games,turbo_tiebreakers,site_methods,site_epoch,site_version FROM event_control WHERE id=1')).rows[0];}
 export async function configureSite(id,data,key){
  const a=(await db.query('SELECT role FROM staff WHERE telegram_id=$1',[String(id)])).rows[0];requireThat(a?.role==='admin','Nur Administratoren.');
  const hash=data.password?await hashPassword(data.password):null;
@@ -25,10 +25,14 @@ export async function configureSite(id,data,key){
   const methodsChanged=JSON.stringify([...methods].sort())!==JSON.stringify([...before.site_methods].sort());
   const revoke=Boolean(hash||methodsChanged||data.revokeSessions);
   await c.query('UPDATE event_control SET mode=$1,mode_initialized=true,timezone=$2,site_methods=$3,site_password_hash=coalesce($4,site_password_hash),site_epoch=site_epoch+$5,site_version=site_version+1 WHERE id=1',[mode,data.timezone||before.timezone,JSON.stringify(methods),hash,revoke?1:0]);
+  if(data.ranking!==undefined){
+   requireThat(mode==='turbo'&&typeof data.ranking==='boolean','Nur für Turbo verfügbar.');
+   await c.query('UPDATE event_control SET turbo_ranking=$1 WHERE id=1',[data.ranking]);
+  }
   if(data.minGames!=null)await c.query('UPDATE event_control SET turbo_min_games=$1 WHERE id=1',[data.minGames]);
   if(data.tiebreakers!=null)await c.query('UPDATE event_control SET turbo_tiebreakers=$1 WHERE id=1',[JSON.stringify(data.tiebreakers)]);
   if(revoke){await c.query('DELETE FROM site_sessions');await c.query('DELETE FROM site_challenges');}
-  return {audit:{mode,methods,timezone:data.timezone||before.timezone,minGames:data.minGames??before.turbo_min_games,tiebreakers:data.tiebreakers??before.turbo_tiebreakers,revokedSessions:revoke}};
+  return {audit:{mode,ranking:data.ranking??before.turbo_ranking,methods,timezone:data.timezone||before.timezone,minGames:data.minGames??before.turbo_min_games,tiebreakers:data.tiebreakers??before.turbo_tiebreakers,revokedSessions:revoke}};
  });
 }
 export async function saveSiteAccount(id,data,key){

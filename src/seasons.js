@@ -90,5 +90,7 @@ export async function seasonTable(year,c=db){
   r.attributes=ratings(s?{...s,tournamentGames:s.tournamentGames??r.cupGames,titles:s.titles??r.cupWins}:{tournamentGames:r.cupGames,titles:r.cupWins});
   rows.push(r);
  }
+ if(!(await c.query('SELECT turbo_ranking FROM event_control WHERE id=1')).rows[0].turbo_ranking)
+  return rows.sort((a,b)=>a.name.localeCompare(b.name,'de')||a.id-b.id);
  return rows.sort((a,b)=>(b.rate??-1)-(a.rate??-1)||b.played-a.played||a.name.localeCompare(b.name,'de'));
 }

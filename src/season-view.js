@@ -13,10 +13,10 @@ function select(year){
  return `<form class="filters"><label>Saison ab Juli<input name="saison" type="number" min="2000" max="2199" value="${year}" required></label><button>Öffnen</button></form>`;
 }
 const basis=r=>r.conflict?'Widerspruch, nur Einzelspiele':r.data?.through?'Bilanz bis '+displayDate(r.data.through)+' und spätere Spiele':'Einzelspiele';
-export async function leaderboard(year){
+export async function leaderboard(year,ranking=true){
  const rows=await seasonTable(year);
  return `<a href="/statistik">Zur Jahreswertung</a><h2>Saison ${seasonName(year)}</h2>
- ${select(year)}<p class="muted">1. Juli bis 30. Juni · Sortiert nach Siegquote. Training zählt nur als Teilnahme.</p>
+ ${select(year)}<p class="muted">1. Juli bis 30. Juni · ${ranking?'Sortiert nach Siegquote':'Alphabetisch sortiert'}. Training zählt nur als Teilnahme.</p>
  <section class="card scroll"><table><thead><tr><th>Spieler</th><th>Spiele</th><th>Siege</th><th>Niederlagen</th><th>Quote</th><th>Trainingstage</th><th>Grundlage</th></tr></thead>
  <tbody>${rows.map(r=>`<tr><td><a href="${esc(path(r))}?saison=${year}">${esc(r.name)}</a></td><td>${r.played}</td><td>${r.wins}</td><td>${r.losses}</td><td>${r.rate==null?'–':(r.rate*100).toFixed(1)+' %'}</td><td>${new Set(r.training.map(t=>t.played_on)).size}</td><td>${basis(r)}</td></tr>`).join('')}</tbody></table>
  ${rows.length?'':'Noch keine Einträge.'}</section>`;
