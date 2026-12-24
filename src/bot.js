@@ -1,10 +1,12 @@
+import {seasonMenu} from './season-menu.js';
+import {portraitMenu} from './portraits.js';
 import {dialogs} from './bot-dialogs.js';
 import {settingsMenu} from './bot-settings.js';
 import {startDelivery} from './notifications.js';
 import {startInbox} from './inbox.js';
 import {sendPlain} from './telegram-api.js';
 import {appButton,liveCard,listenLive} from './live.js';
-import {importMenu} from './history.js';
+import {importMenu,draftHistory} from './history.js';
 import {matchPins,pinActive} from './match-pins.js';
 import {buttonLabel,messageLabel} from './bot-labels.js';
 import {imageBytes} from './media.js';
@@ -212,7 +214,9 @@ export function createBotController(bot,{username}={}){
    saved=row.snapshot;p.splice(0,p.length,...row.route.split(':'));
   }else if(draftFor(id,chat))await forget(id,chat);
   if(p[0]==='home')return home(chat,id);
-  if(p[0]==='team_menu'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return send(chat,'Spieler & Team',[[button('Spieler hinzufügen','day:person')],...(a.role==='admin'?[[button('Teammitglied einladen','day:invite'),button('Link widerrufen','day:revoke')]]:[]),back()]);}
+  if(p[0]==='season'&&!group)return seasonMenu({p,id,chat,send,ask,peopleChoices,button,back});
+  if(p[0]==='portrait'&&!group)return portraitMenu({id,chat,p,a,send,ask,button,back});
+  if(p[0]==='team_menu'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return send(chat,'Spieler & Team',[...(a.person_id?[[button('📷 Mein Profilbild','portrait:menu')]]:[]),[button('Spieler hinzufügen','day:person')],[button('🏆 Saisonwertung','season:table')],[button('Training','season:training'),button('Externer Gegner','season:guest')],...(a.role==='admin'?[[button('Teammitglied einladen','day:invite'),button('Link widerrufen','day:revoke')]]:[]),back()]);}
   if(p[0]==='imports')return importMenu({chat,id,p,a,send,button,back,key:'callback:'+q.id});
   if(p[0]==='day'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return dayMenu({mini:bot.mini,chat,id,p,a,send,ask:(c,i,spec)=>ask(c,i,spec,saved),button,back,username,key:'callback:'+q.id,peopleChoices,showMatch,guestList});}
   if(['alerts','system'].includes(p[0]))return settingsMenu({bot,chat,id,p,a,send,button,back});
@@ -461,6 +465,14 @@ export function createBotController(bot,{username}={}){
   }
   if(!privateMessage(m))return;const id=m.from.id,chat=m.chat.id,text=m.text||'',command=text.match(/^\/(\w+)(?:@\w+)?(?:\s|$)/)?.[1];
   if(command){
+   if(command==='importdatei'&&!bot.mini){
+    requireThat(String(id)===String(chat)&&(await actor(id))?.role==='admin'&&(await siteConfig()).mode==='turbo','Nur private Team-Administration.');
+    return ask(chat,id,{role:'admin',title:'Historie importieren',fields:[{key:'file',type:'history',label:'JSON-Datei bis 96 KiB als Dokument senden.'}],
+     submit:async v=>{
+      const result=await draftHistory(id,v.file);
+      return send(chat,'Entwurf #'+result.draft+' · '+result.entries+' Einträge. Noch nicht übernommen.',[[button('Vorschau prüfen','imports:view:'+result.draft+':0')],back()]);
+     }});
+   }
    if(command==='bilanz'&&bot.summary&&await actor(id))return bot.summary(chat,await telegramHeading((await groupStatistics()).slice(0,3800)));
    if(command==='mcp_widerrufen'){await revokeMcp(id);return send(chat,'Alle deine MCP-Anmeldungen widerrufen.');}
    const mcp=/^\/start(?:@\w+)? mcp_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);
