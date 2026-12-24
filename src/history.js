@@ -33,6 +33,7 @@ const balance = z.strictObject({
 });
 export const historyInput = {
   ...seasonFields,
+  expectedPlayers:z.array(z.strictObject({person,name:title})).max(100).optional(),
   games: z.array(game).max(100).default([]),
   balances: z.array(balance).max(100).default([]),
 };
@@ -51,6 +52,7 @@ async function inspect(c, data) {
     requireThat(names.has(id), "Spieler fehlt.");
     return names.get(id);
   };
+  for(const entry of data.expectedPlayers||[])requireThat(name(entry.person)===entry.name,'Kader oder Zuordnung geändert.');
   const games = [], profiles = new Map();
   for (const raw of data.games) {
     requireThat(Boolean(raw.b)!==Boolean(raw.opponent)&&(!raw.final||raw.tournament),'Gegner oder Turnierangabe prüfen.');

@@ -1059,3 +1059,16 @@ test('photo permission is bound to the current linked person and revision',async
  assert.equal((await db.query('SELECT * FROM player_profiles WHERE person_id=$1',[alice.id])).rowCount,0);
  await assert.rejects(()=>thumbnail('data:image/svg+xml;base64,AAAA'));
 });
+test('private JSON upload checks team assignment and leaves a pending preview only',async()=>{
+ const {alice}=await fixture();
+ const data={expectedPlayers:[{person:alice.id,name:'Alice'}],trainings:[{date:'2020-07-14',event:'Camp',location:'Ort',people:[alice.id]}]};
+ const responses=[];
+ const ctl=createBotController({downloadImage:async()=>Buffer.from(JSON.stringify(data)).toString('base64'),sendMessage:async(c,text)=>{responses.push(text)},answerCallbackQuery:async()=>{}});
+ const message=(id,body)=>ctl.onMessage({from:{id},chat:{id,type:'private'},...body});
+ await message(3,{text:'/importdatei'});assert.equal(ctl.drafts.size,0);
+ await message(1,{text:'/importdatei'});
+ await message(1,{document:{file_id:'synthetic',file_size:200}});
+ assert.match(responses.at(-1),/Entwurf #/);
+ assert.equal((await db.query('SELECT * FROM training_attendance')).rowCount,0);
+ await assert.rejects(()=>draftHistory(1,{...data,expectedPlayers:[{person:alice.id,name:'Other'}]}),/Zuordnung/);
+});

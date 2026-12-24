@@ -6,7 +6,7 @@ import {startDelivery} from './notifications.js';
 import {startInbox} from './inbox.js';
 import {sendPlain} from './telegram-api.js';
 import {appButton,liveCard,listenLive} from './live.js';
-import {importMenu} from './history.js';
+import {importMenu,draftHistory} from './history.js';
 import {matchPins,pinActive} from './match-pins.js';
 import {buttonLabel,messageLabel} from './bot-labels.js';
 import {imageBytes} from './media.js';
@@ -465,6 +465,14 @@ export function createBotController(bot,{username}={}){
   }
   if(!privateMessage(m))return;const id=m.from.id,chat=m.chat.id,text=m.text||'',command=text.match(/^\/(\w+)(?:@\w+)?(?:\s|$)/)?.[1];
   if(command){
+   if(command==='importdatei'&&!bot.mini){
+    requireThat(String(id)===String(chat)&&(await actor(id))?.role==='admin'&&(await siteConfig()).mode==='turbo','Nur private Team-Administration.');
+    return ask(chat,id,{role:'admin',title:'Historie importieren',fields:[{key:'file',type:'history',label:'JSON-Datei bis 96 KiB als Dokument senden.'}],
+     submit:async v=>{
+      const result=await draftHistory(id,v.file);
+      return send(chat,'Entwurf #'+result.draft+' · '+result.entries+' Einträge. Noch nicht übernommen.',[[button('Vorschau prüfen','imports:view:'+result.draft+':0')],back()]);
+     }});
+   }
    if(command==='bilanz'&&bot.summary&&await actor(id))return bot.summary(chat,await telegramHeading((await groupStatistics()).slice(0,3800)));
    if(command==='mcp_widerrufen'){await revokeMcp(id);return send(chat,'Alle deine MCP-Anmeldungen widerrufen.');}
    const mcp=/^\/start(?:@\w+)? mcp_([a-z0-9-]{1,12})_([\w-]{32})$/.exec(text);
