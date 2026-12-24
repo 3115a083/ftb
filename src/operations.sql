@@ -211,3 +211,20 @@ CREATE TABLE IF NOT EXISTS tg_outbox(
 );
 CREATE INDEX IF NOT EXISTS tg_due ON tg_outbox(due,id) WHERE state='pending';
 CREATE INDEX IF NOT EXISTS tg_order ON tg_outbox(chat,id) WHERE state IN ('pending','sending');
+
+-- Team history is independent of calendar-year legacy balances.
+ALTER TABLE match_ops ADD COLUMN IF NOT EXISTS event_info jsonb NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS training_attendance(
+ played_on date NOT NULL, location varchar(100) NOT NULL, event varchar(100) NOT NULL,
+ person_id int REFERENCES people(id) ON DELETE CASCADE,
+ PRIMARY KEY(played_on,location,event,person_id)
+);
+CREATE TABLE IF NOT EXISTS player_profiles(
+ person_id int PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+ details jsonb NOT NULL DEFAULT '{}', portrait bytea, mime text, revision int NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS season_snapshots(
+ person_id int REFERENCES people(id) ON DELETE CASCADE, season int, data jsonb NOT NULL,
+ PRIMARY KEY(person_id,season)
+);
+CREATE INDEX IF NOT EXISTS season_by_year ON season_snapshots(season);

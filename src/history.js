@@ -1,3 +1,4 @@
+import {seasonFields,title,inspectExtras,saveExtras} from './seasons.js';
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "./db.js";
@@ -18,7 +19,10 @@ const game = z.strictObject({
   profile: z.enum(["simple", "standard", "advanced"]).optional(),
   measurements: z.array(measurement).max(40).optional(),
   a: team,
-  b: team,
+  b: team.optional(),
+  opponent:title.optional(), event:title.optional(),phase:title.optional(),location:title.optional(),
+  teamName:title.optional(),tournament:z.boolean().optional(),final:z.boolean().optional(),
+  reference:title.optional(),
   winner: z.enum(["A", "B"]),
 });
 const balance = z.strictObject({
@@ -28,6 +32,8 @@ const balance = z.strictObject({
   losses: z.number().int().min(0).max(100000),
 });
 export const historyInput = {
+  ...seasonFields,
+  expectedPlayers:z.array(z.strictObject({person,name:title})).max(100).optional(),
   games: z.array(game).max(100).default([]),
   balances: z.array(balance).max(100).default([]),
 };
@@ -46,12 +52,21 @@ async function inspect(c, data) {
     requireThat(names.has(id), "Spieler fehlt.");
     return names.get(id);
   };
+  for(const entry of data.expectedPlayers||[])requireThat(name(entry.person)===entry.name,'Kader oder Zuordnung geändert.');
   const games = [], profiles = new Map();
   for (const raw of data.games) {
+    requireThat(Boolean(raw.b)!==Boolean(raw.opponent)&&(!raw.final||raw.tournament),'Gegner oder Turnierangabe prüfen.');
+    const {event,phase,location,teamName,tournament,final,reference}=raw;
+    if(reference){
+      requireThat(!seen.has('ref:'+reference)&&!(await c.query("SELECT 1 FROM match_ops WHERE event_info->>'reference'=$1 AND status<>'cancelled'",[reference])).rowCount,'Spiel bereits vorhanden.');
+      seen.add('ref:'+reference);
+    }
+    const info=JSON.parse(JSON.stringify({event,phase,location,teamName,tournament,final,reference,external:!!raw.opponent}));
     const g = {
+      info,
       ...raw,
       a: [...raw.a].sort((a, b) => a - b),
-      b: [...raw.b].sort((a, b) => a - b),
+      b: [...(raw.b||[])].sort((a, b) => a - b),
     };
     const date = parseDate(g.date);
     requireThat(
@@ -81,11 +96,12 @@ async function inspect(c, data) {
         " · " +
         g.a.map(name).join(", ") +
         " / " +
-        g.b.map(name).join(", ") +
+        (raw.opponent||g.b.map(name).join(", ")) +
         " · Sieger " +
         g.winner +
         warning,
     );
+    lines[lines.length-1]+=[event,location,phase,teamName,tournament?'Turnier':'',final?'Finale gewertet':'',reference].filter(Boolean).map(x=>' · '+x).join('');
     const day = (
       await c.query("SELECT profile FROM turbo_days WHERE played_on=$1", [date])
     ).rows[0];
@@ -103,7 +119,7 @@ async function inspect(c, data) {
         keys.map(k => METRICS[k].label + " " + metrics[k]).join(", ");
     }
     requireThat(lines[lines.length-1].length < 3600, "Für die Vorschau zu viele Werte pro Spiel.");
-    games.push({ ...g, profile, values });
+    games.push({ ...g,b:raw.opponent?[raw.opponent]:g.b, profile, values });
   }
   for (const x of data.balances) {
     requireThat(
@@ -141,8 +157,9 @@ async function inspect(c, data) {
       "Jahresbilanz bereits vorhanden.",
     );
   }
+  await inspectExtras(c,data,name,now,lines);
   requireThat(lines.length > 0 && lines.length <= 100, "1 bis 100 Einträge.");
-  return { lines, games, balances: data.balances };
+  return { ...data,lines,games };
 }
 export function draftHistory(id, payload) {
   const data = schema.parse(payload);
@@ -181,6 +198,7 @@ export function finishDraft(id, batch, version, key) {
         v.version === version,
         "Daten geändert. Import erneut prüfen.",
       );
+      await saveExtras(c,v);
       for (const g of v.games) ids.push((await recordGame(c, id, g)).id);
       for (const b of v.balances)
         await c.query("INSERT INTO annual_balances VALUES($1,$2,$3,$4,$5)", [

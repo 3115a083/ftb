@@ -137,6 +137,7 @@ export async function recordGame(c, id, v) {
       [session, date, v.winner || null, String(id)],
     )
   ).rows[0];
+  if(v.info)await c.query("UPDATE match_ops SET event_info=$1 WHERE id=$2",[JSON.stringify(v.info),m.id]);
   const roster = [];
   for (const side of ["A", "B"])
     for (const person of v[side.toLowerCase()]) {
