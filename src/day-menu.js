@@ -142,7 +142,7 @@ export async function dayMenu({
           "match:" + m.id,
         ),
       ]),
-      [button("Rangliste", "session:" + p[2])],
+      [button("Statistik", "session:" + p[2])],
       back("day:history"),
     ]);
   }

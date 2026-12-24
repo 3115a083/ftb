@@ -1072,3 +1072,34 @@ test('private JSON upload checks team assignment and leaves a pending preview on
  assert.equal((await db.query('SELECT * FROM training_attendance')).rowCount,0);
  await assert.rejects(()=>draftHistory(1,{...data,expectedPlayers:[{person:alice.id,name:'Other'}]}),/Zuordnung/);
 });
+
+test('optional ranking hides placement and preserves stats, including season and exports',async()=>{
+ const {alice,bob}=await fixture();
+ const {siteConfig,configureSite}=await import('../src/site-control.js');
+ const {groupStatistics}=await import('../src/groups.js');
+ const {dashboard}=await import('../src/dashboard.js');
+ await saveGame(1,{date:'2020-07-12',a:[alice.id],b:[bob.id],winner:'B',profile:'simple'},key());
+ const cfg=await siteConfig();
+ assert.equal(cfg.turbo_ranking,true);
+ await assert.rejects(()=>configureSite(3,{ranking:false},key()),/Administrator/);
+ const messages=[];
+ const ctl=createBotController({sendMessage:async(c,text,opts)=>messages.push({text,opts}),answerCallbackQuery:async()=>{}});
+ const click=data=>ctl.onCallback({id:key(),from:{id:1},message:{chat:{id:1,type:'private'}},data});
+ await click('webconfig');
+ const toggle=messages.at(-1).opts.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.startsWith('wc:ranking:'));
+ await click(toggle.callback_data);
+ assert.equal((await siteConfig()).turbo_ranking,false);
+ const stats=await turboStats(null,db,{year:'2020'},true);
+ assert.deepEqual(stats.rows.map(r=>r.name),['Alice','Bob']);
+ assert.equal(stats.rows[1].win_rate,1);
+ assert.ok(stats.rows.every(r=>!('place' in r)&&!('qualified' in r)));
+ assert.equal((await seasonTable(2020))[0].name,'Alice');
+ assert.doesNotMatch(statisticsCsv(stats),/Platz|Wertung|gewertet/);
+ assert.ok((await statisticsPdf(stats)).length>500);
+ assert.doesNotMatch(await groupStatistics({year:'2020'}),/Rangliste|ungewertet|Mindestspiele/);
+ const html=dashboard(stats,{sort:'win_rate'},new URLSearchParams(),String);
+ assert.doesNotMatch(html,/Platz|Rangliste|Ungewertet/);
+ await configureSite(1,{ranking:true,minGames:1},key());
+ const result=await turboStats(null,db,{year:'2020'});
+ assert.equal(result.rows[0].name,'Bob');assert.equal(result.rows[0].place,1);
+});
