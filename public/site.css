@@ -96,3 +96,11 @@ table,.numbers,.streak,.form-panel{font-variant-numeric:tabular-nums}
 .filters.rank-search label,.filters.rank-search button{grid-column:auto}
 .filters.rank-search input{width:100%}
 @media(max-width:540px){.stat-nav{display:grid;grid-template-columns:repeat(6,1fr)}.stat-nav a{grid-column:span 2;padding-inline:0}.stat-nav a:nth-child(n+4){grid-column:span 3}}
+
+.portrait{width:96px;height:96px;aspect-ratio:1;flex:none;display:grid;place-items:center;object-fit:cover;border-radius:22px;background:var(--soft);color:var(--ink);font-weight:750;font-size:2rem;border:1px solid var(--line)}
+.player-id{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;overflow-wrap:anywhere}
+.player-season{margin-block:1rem 2rem}
+.attributes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.8rem;margin-block:1rem}
+.attributes>div{display:grid;grid-template-columns:1fr auto;gap:.45rem;background:var(--soft);padding:.85rem;border-radius:var(--radius)}
+.attributes meter{width:100%;grid-column:1/-1;accent-color:var(--brand)}
+.player-season details{margin-top:1rem}

@@ -1,3 +1,5 @@
+import {seasonMenu} from './season-menu.js';
+import {portraitMenu} from './portraits.js';
 import {dialogs} from './bot-dialogs.js';
 import {settingsMenu} from './bot-settings.js';
 import {startDelivery} from './notifications.js';
@@ -212,7 +214,9 @@ export function createBotController(bot,{username}={}){
    saved=row.snapshot;p.splice(0,p.length,...row.route.split(':'));
   }else if(draftFor(id,chat))await forget(id,chat);
   if(p[0]==='home')return home(chat,id);
-  if(p[0]==='team_menu'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return send(chat,'Spieler & Team',[[button('Spieler hinzufügen','day:person')],...(a.role==='admin'?[[button('Teammitglied einladen','day:invite'),button('Link widerrufen','day:revoke')]]:[]),back()]);}
+  if(p[0]==='season'&&!group)return seasonMenu({p,id,chat,send,ask,peopleChoices,button,back});
+  if(p[0]==='portrait'&&!group)return portraitMenu({id,chat,p,a,send,ask,button,back});
+  if(p[0]==='team_menu'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return send(chat,'Spieler & Team',[...(a.person_id?[[button('📷 Mein Profilbild','portrait:menu')]]:[]),[button('Spieler hinzufügen','day:person')],[button('🏆 Saisonwertung','season:table')],[button('Training','season:training'),button('Externer Gegner','season:guest')],...(a.role==='admin'?[[button('Teammitglied einladen','day:invite'),button('Link widerrufen','day:revoke')]]:[]),back()]);}
   if(p[0]==='imports')return importMenu({chat,id,p,a,send,button,back,key:'callback:'+q.id});
   if(p[0]==='day'){requireThat((await siteConfig()).mode==='turbo','Nur für Teamspiele.');return dayMenu({mini:bot.mini,chat,id,p,a,send,ask:(c,i,spec)=>ask(c,i,spec,saved),button,back,username,key:'callback:'+q.id,peopleChoices,showMatch,guestList});}
   if(['alerts','system'].includes(p[0]))return settingsMenu({bot,chat,id,p,a,send,button,back});

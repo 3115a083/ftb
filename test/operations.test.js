@@ -1013,3 +1013,49 @@ test('a transient metric failure returns to the worker and replay counts once',a
  await bot.onCallback(q);await bot.onCallback(q);
  assert.equal((await metricValues(game.id)).find(x=>x.metric==='hits').total,1);
 });
+
+import {seasonOf,seasonTable,ratings} from '../src/seasons.js';
+import {playerPanel,leaderboard} from '../src/season-view.js';
+import {thumbnail} from '../src/portraits.js';
+test('season reconciles external games, cross-year totals, profiles and attendance without double counting',async()=>{
+ const {alice,bob}=await fixture(),person=alice.id;
+ const games=['2020-07-01','2021-01-10','2021-07-01'].map((date,i)=>({date,a:[person],opponent:'Guest club',event:'Cup',phase:'Finale',location:'Ort',tournament:true,final:true,reference:'cup'+i,winner:'A'}));
+ const data={games,trainings:[{date:'2020-08-03',location:'Camp',event:'Training',people:[person,bob.id]}],
+  profiles:[{person,number:8,role:'Läufer',position:'<Test>'}],
+  seasons:[{person,season:2020,through:'2020-12-31',wins:3,losses:1,hitRate:31,rounds:2.5,penalties:1,bonus:1,seconds:4.78}]};
+ const {draft}=await draftHistory(1,data),v=await previewDraft(1,draft);
+ assert.equal(v.lines.length,6);assert.match(v.lines[0],/Guest club/);
+ assert.equal((await seasonTable(2020)).length,0);
+ await finishDraft(1,draft,v.version,key());
+ const rows=await seasonTable(2020),r=rows.find(x=>x.id===person);
+ assert.equal(r.wins,4);assert.equal(r.losses,1);assert.equal(r.recorded,2);
+ assert.equal(r.training.length,1);assert.equal(r.cupWins,2);
+ assert.equal(rows.find(x=>x.id===bob.id).played,0);
+ assert.equal(r.attributes.Wurfgenauigkeit,76);
+ assert.equal(r.attributes.Wurftechnik,59);
+ assert.equal(r.attributes.Trinkgeschwindigkeit,95);
+ assert.equal(r.attributes.Laufgeschwindigkeit,81);
+ assert.equal(r.attributes.Flaschensicherheit,100);
+ assert.equal(r.attributes.Erfahrung,64);
+ assert.equal(ratings({}).Laufgeschwindigkeit,null);
+ assert.equal(seasonOf('2021-06-30'),2020);
+ assert.equal((await seasonTable(2021))[0].wins,1);
+ assert.match(await playerPanel({id:person,name:'Alice'},2020),/&lt;Test&gt;/);
+ assert.match(await leaderboard(2020),/2020\/21/);
+ await assert.rejects(()=>draftHistory(1,{games:[games[0]]}),/bereits/);
+ await assert.rejects(()=>draftHistory(1,{games:[{...games[0],b:[bob.id]}]}),/Gegner/);
+ assert.equal((await db.query("SELECT 1 FROM people WHERE name='Guest club'")).rowCount,0);
+});
+test('photo permission is bound to the current linked person and revision',async()=>{
+ const {alice}=await fixture(),responses=[];
+ const bot={sendMessage:async(c,text,opts)=>{responses.push({text,opts})},answerCallbackQuery:async()=>{}};
+ const ctl=createBotController(bot);
+ const click=(id,data)=>ctl.onCallback({id:key(),from:{id},message:{chat:{type:'private',id}},data});
+ await click(2,'portrait:change');assert.equal(ctl.drafts.size,0);
+ await click(3,'portrait:remove');
+ const action=responses.at(-1).opts.reply_markup.inline_keyboard.flat().find(x=>x.callback_data.startsWith('form:save:'));
+ await db.query('UPDATE staff SET person_id=NULL WHERE telegram_id=3');
+ await click(3,action.callback_data);
+ assert.equal((await db.query('SELECT * FROM player_profiles WHERE person_id=$1',[alice.id])).rowCount,0);
+ await assert.rejects(()=>thumbnail('data:image/svg+xml;base64,AAAA'));
+});

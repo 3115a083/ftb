@@ -1,3 +1,4 @@
+import {seasonTable} from './seasons.js';
 // Optional stateless Turbo resource server. No endpoint can approve or apply drafts.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -151,6 +152,9 @@ export function createMcpApp(
             )
           ).rows.map((p) => ({ id: p.id, name: label(p) })),
       );
+      register("season","Saison ab Juli mit Bilanzabgleich und Trainingsanzahl",{year:z.number().int().min(2000).max(2199)},
+        async({year})=>(await seasonTable(year)).map(r=>({id:r.id,name:label(r),wins:r.wins,losses:r.losses,recorded:r.recorded,
+           training:r.training.length,conflict:r.conflict,through:r.data?.through,attributes:r.attributes})));
       register(
         "standings",
         "Jahreswertung nach Spieltag",
@@ -177,7 +181,7 @@ export function createMcpApp(
     if (permissions.includes("imports:draft"))
       register(
         "prepare_history",
-        "Entwurf für Einzelspiele oder Jahresbilanzen erstellen. Manuelle Übernahme nur im Telegram-Bot unter /importe.",
+        "Entwurf für Spiele (b oder opponent), Trainings, Profile und Saisonbilanzen ab Juli. through nur für inklusive Stichtagsbilanzen setzen. Manuelle Übernahme nur im Telegram-Bot unter /importe.",
         historyInput,
         (args) => draftHistory(id, args),
       );
