@@ -279,12 +279,13 @@ export function dashboard(stats, q, params, esc) {
         ...opts,
       }).toString(),
     );
+  const ranked=stats.ranking!==false,heading=ranked?"Rangliste":"Spielstatistik";
   const nav =
     '<nav class="stat-nav" aria-label="Statistikbereiche">' +
     Object.entries(sections)
       .map(
         ([v, label]) =>
-          `<a ${view === v ? 'aria-current="page"' : ""} href="${url({ view: v })}">${label}</a>`,
+          `<a ${view === v ? 'aria-current="page"' : ""} href="${url({ view: v })}">${v==="ranking"?heading:label}</a>`,
       )
       .join("") +
     "</nav>";
@@ -307,7 +308,7 @@ export function dashboard(stats, q, params, esc) {
   if (view === "pairs") return nav + pairs(games, stats, q, link, esc);
   const keys = stats.session.metrics;
   const cols = [
-    ["place", "Platz"],
+    ...(ranked?[["place","Platz"]]:[]),
     ["name", "Person"],
     ["win_rate", "Siegquote"],
     ["played", "Spiele"],
@@ -320,7 +321,7 @@ export function dashboard(stats, q, params, esc) {
   );
   if (view === "people")
     rows.sort((a, b) => a.name.localeCompare(b.name, "de"));
-  else if (cols.some(([k]) => k === sort) && q.sort) {
+  else if (ranked && cols.some(([k]) => k === sort) && q.sort) {
     const value = (r) => (keys.includes(sort) ? r.metrics[sort] : r[sort]);
     rows.sort((a, b) => {
       const x = value(a),
@@ -372,6 +373,7 @@ export function dashboard(stats, q, params, esc) {
     );
   const head = cols
     .map(([k, label]) => {
+      if(!ranked)return `<th scope="col">${esc(label)}</th>`;
       const active = k === sort,
         asc = active ? (q.sort ? dir === "asc" : true) : false;
       return `<th scope="col" ${active ? 'aria-sort="' + (asc ? "ascending" : "descending") + '"' : ""}>${link(label + (active ? (asc ? " ↑" : " ↓") : ""), { sort: k, dir: active && asc ? "desc" : active || ["name", "place"].includes(k) ? "asc" : "desc", page: 0 })}</th>`;
@@ -380,7 +382,7 @@ export function dashboard(stats, q, params, esc) {
   const body = visible
     .map(
       (r) =>
-        `<tr><td>${r.place ?? "–"}</td><th scope="row">${person(r)}${r.historical ? "<small>inkl. Altbilanz</small>" : ""}${r.qualified ? "" : "<small>Ungewertet " + r.played + "/" + stats.session.min_games + "</small>"}</th><td>${pct(r.wins, r.played)}<meter aria-label="Siegquote" value="${r.wins}" max="${r.played || 1}"></meter></td><td>${r.played}</td><td>${r.wins}</td><td>${r.losses}</td>${keys.map((k) => "<td>" + num(r.metrics[k]) + (r.measured[k] ? "<small>n = " + r.measured[k] + "</small>" : "") + "</td>").join("")}</tr>`,
+        `<tr>${ranked?"<td>"+(r.place??"–")+"</td>":""}<th scope="row">${person(r)}${r.historical ? "<small>inkl. Altbilanz</small>" : ""}${!ranked||r.qualified ? "" : "<small>Ungewertet " + r.played + "/" + stats.session.min_games + "</small>"}</th><td>${pct(r.wins, r.played)}<meter aria-label="Siegquote" value="${r.wins}" max="${r.played || 1}"></meter></td><td>${r.played}</td><td>${r.wins}</td><td>${r.losses}</td>${keys.map((k) => "<td>" + num(r.metrics[k]) + (r.measured[k] ? "<small>n = " + r.measured[k] + "</small>" : "") + "</td>").join("")}</tr>`,
     )
     .join("");
   const charts = statisticsCharts(stats);
@@ -388,6 +390,6 @@ export function dashboard(stats, q, params, esc) {
   return (
     nav +
     (view === "overview" ? overview(games, stats) : "") +
-    `<section class="card"><h3>Rangliste</h3>${form}<p class="muted">Die Platzierung bleibt beim Sortieren erhalten. n zeigt die erfassten Spiele.</p><div class="scroll" tabindex="0" role="region" aria-label="Rangliste"><table class="stat-table"><thead><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="' + cols.length + '">Noch keine freigegebenen Spiele für diese Auswahl.</td></tr>'}</tbody></table></div>${pages}</section>${charts ? '<details class="card chart-panel"><summary>Diagramme anzeigen</summary>' + charts + "</details>" : ""}<section class="card"><h3>Gäste gemeinsam</h3><p>${guest.played} Gast-Einsätze · ${guest.wins} Siege · ${guest.losses} Niederlagen</p><dl>${keys.map((k) => "<div><dt>" + esc(METRICS[k].label) + "</dt><dd>" + num(guest.metrics[k]) + "</dd></div>").join("")}</dl></section>`
+    `<section class="card"><h3>${heading}</h3>${form}<p class="muted">${ranked?'Die Platzierung bleibt beim Sortieren erhalten.':'Alphabetisch sortiert.'} n zeigt die erfassten Spiele.</p><div class="scroll" tabindex="0" role="region" aria-label="${heading}"><table class="stat-table"><thead><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="' + cols.length + '">Noch keine freigegebenen Spiele für diese Auswahl.</td></tr>'}</tbody></table></div>${pages}</section>${charts ? '<details class="card chart-panel"><summary>Diagramme anzeigen</summary>' + charts + "</details>" : ""}<section class="card"><h3>Gäste gemeinsam</h3><p>${guest.played} Gast-Einsätze · ${guest.wins} Siege · ${guest.losses} Niederlagen</p><dl>${keys.map((k) => "<div><dt>" + esc(METRICS[k].label) + "</dt><dd>" + num(guest.metrics[k]) + "</dd></div>").join("")}</dl></section>`
   );
 }

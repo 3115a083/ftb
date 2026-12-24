@@ -228,3 +228,4 @@ CREATE TABLE IF NOT EXISTS season_snapshots(
  PRIMARY KEY(person_id,season)
 );
 CREATE INDEX IF NOT EXISTS season_by_year ON season_snapshots(season);
+ALTER TABLE event_control ADD COLUMN IF NOT EXISTS turbo_ranking boolean NOT NULL DEFAULT true;

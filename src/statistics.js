@@ -72,7 +72,7 @@ export async function turboStats(
   const session = annual
     ? {
         id: null,
-        name: "Jahresrangliste",
+        name: control.turbo_ranking ? "Jahresrangliste" : "Jahresstatistik",
         min_games: control.turbo_min_games,
         metrics: Object.keys(METRICS),
         tiebreakers: control.turbo_tiebreakers,
@@ -169,7 +169,10 @@ export async function turboStats(
     ...(details ? { entries, values } : {}),
     session: { ...session, name: session.name + " · " + period.label },
     period,
-    rows: rankPeople(
+    ranking:control.turbo_ranking,
+    rows: !control.turbo_ranking ? [...persons.values()]
+      .map(r=>({...r,win_rate:r.played?r.wins/r.played:null}))
+      .sort((a,b)=>a.name.localeCompare(b.name,'de')||a.id-b.id) : rankPeople(
       [...persons.values()],
       session.min_games,
       session.tiebreakers,
@@ -213,6 +216,10 @@ export function statisticsCsv(stats) {
     stats.period?.label || "Gesamt",
     ...keys.flatMap((k) => [r.metrics[k] ?? "", r.measured[k] || 0]),
   ]);
+  if(stats.ranking===false)for(const line of [header,...rows]){
+    line.splice(6,1);
+    line.shift();
+  }
   return (
     "\ufeff" +
     [header, ...rows].map((row) => row.map(csvCell).join(";")).join("\r\n") +
