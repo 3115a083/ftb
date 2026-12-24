@@ -50,7 +50,18 @@ try{
  await mkdir(new URL('../test-artifacts/',import.meta.url),{recursive:true});await page.screenshot({path:new URL('../test-artifacts/statistics-desktop.png',import.meta.url).pathname,fullPage:true});
  await page.setViewportSize({width:390,height:844});const toggleBox=await page.locator('#theme-toggle').boundingBox();assert.ok(toggleBox.x>280&&toggleBox.y<100);assert.equal(await page.locator('header .eyebrow').count(),0);const menuBox=await page.getByLabel('Statistik herunterladen',{exact:true}).boundingBox(),headingBox=await page.getByRole('heading',{name:'Statistik',exact:true}).boundingBox();assert.ok(menuBox.y<headingBox.y+headingBox.height&&menuBox.x>300,'Download menu shares the heading row');await page.getByText('Diagramme anzeigen',{exact:true}).click();await page.screenshot({path:new URL('../test-artifacts/charts-mobile.png',import.meta.url).pathname,fullPage:true});await page.getByText('Diagramme anzeigen',{exact:true}).click();await page.screenshot({path:new URL('../test-artifacts/statistics-mobile.png',import.meta.url).pathname,fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Mobile page must not overflow horizontally');
- await page.goto(base+'/personen');await page.getByRole('button',{name:'Alex <Beispiel> als Favorit merken',exact:true}).click();await page.goto(base+'/');await page.locator('#my-games').waitFor({state:'visible'});
+ await page.goto(base+'/personen');
+ for(const width of [320,1440,390]){
+  await page.setViewportSize({width,height:844});
+  const positions=await page.locator('.directory .player-entry').evaluateAll(cards=>cards.map(card=>{
+   const box=q=>card.querySelector(q).getBoundingClientRect();
+   const photo=box('.portrait'),name=box('h3'),link=box(':scope > a'),star=box('.favorite');
+   return photo.width===photo.height && photo.right<=Math.min(name.left,link.left)
+    && name.bottom<=link.top+1 && name.right<=star.left+1 && card.scrollWidth<=card.clientWidth+1;
+  }));
+  assert.ok(positions.length&&positions.every(Boolean),'Player directory at '+width);
+ }
+ await page.getByRole('button',{name:'Alex <Beispiel> als Favorit merken',exact:true}).click();await page.goto(base+'/');await page.locator('#my-games').waitFor({state:'visible'});
  await page.getByRole('button',{name:'Darstellung: Automatisch',exact:true}).click();await page.getByRole('button',{name:'Darstellung: Hell',exact:true}).click();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');await page.reload();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
  const liveGame=await createTurbo(1,{sessionId:session.id,sideA:[{personId:other.id}],sideB:[{personId:person.id},{guestName:'Gast aktuell'}]},'smoke-new');await matchAction(1,liveGame.id,'assign',{fieldId:field.id,helperId:'1'},'smoke-new-assign');await matchAction(1,liveGame.id,'start',{},'smoke-new-start');const liveRoster=(await getMatch(liveGame.id)).roster;await metricAction(1,liveGame.id,liveRoster[0].id,'hits','add','smoke-new-hit');
  await page.reload();await page.getByText('Werte vorläufig',{exact:false}).first().waitFor();assert.ok(await page.locator('#favorite-matches .match:not([hidden])').count());await page.screenshot({path:new URL('../test-artifacts/live-mobile-dark.png',import.meta.url).pathname,fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
