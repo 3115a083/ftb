@@ -49,11 +49,6 @@ function overview(games, stats) {
     [new Set(players.map((p) => p.id)).size, "Aktive Spieler"],
     [new Set(games.map((g) => g.day)).size, "Spieltage"],
   ];
-  if (recorded.length)
-    numbers.push([
-      recorded.reduce((n, p) => n + p.received, 0),
-      "Strafbiere erhalten",
-    ]);
   const series = months(games, stats.period),
     max = Math.max(1, ...series.map((m) => m.value));
   const chart = series.length
@@ -117,24 +112,6 @@ function records(games, stats, esc) {
     qualified,
     (p) => p.games,
     (p) => p.name + " · " + p.games,
-  );
-  best(
-    "Beste Trefferquote",
-    qualified.filter((p) => p.covered >= min && p.attempts >= 10),
-    (p) => p.hits / p.attempts,
-    (p) =>
-      p.name +
-      " · " +
-      pct(p.hits, p.attempts) +
-      " (" +
-      p.hits +
-      "/" +
-      p.attempts +
-      " Würfe, " +
-      p.covered +
-      "/" +
-      p.games +
-      " Spiele)",
   );
   best(
     "Längste Siegesserie",
@@ -206,7 +183,7 @@ function records(games, stats, esc) {
     (annual
       ? `<h3>Jahresrückblick ${stats.period.year}</h3>${overview(games, stats)}`
       : "") +
-    `<h3>Rekorde</h3><p class="muted">Ab ${min} Einzelspielen pro Person, Duo oder Rundenvergleich. Trefferquote zusätzlich ab zehn Würfen. Keine Altbilanzen oder geschätzten Serien.</p><div class="grid">${cards.join("") || "Noch keine freigegebenen Spiele."}</div>`
+    `<h3>Rekorde</h3><p class="muted">Ab ${min} Einzelspielen pro Person, Duo oder Rundenvergleich. Keine Altbilanzen oder geschätzten Serien.</p><div class="grid">${cards.join("") || "Noch keine freigegebenen Spiele."}</div>`
   );
 }
 function pairs(games, stats, q, link, esc) {
@@ -351,7 +328,7 @@ export function dashboard(stats, q, params, esc) {
     `<label>Person suchen<input name="q" type="search" maxlength="80" value="${esc(search)}"></label><button>Suchen</button></form>`;
   const visible = rows.slice(start, start + 40);
   const person = (r) =>
-    `<a href="${entityUrl("person", r.public_path || r.id)}?${esc(params.toString())}">${esc(r.name)}</a>`;
+    `<a href="${entityUrl("person", r.public_path || r.id)}?${esc(params.toString())}">${esc(r.name)}</a>${r.badgeHtml||""}`;
   const pages =
     '<div class="pagination">' +
     (start ? link("Zurück", { page: start / 40 - 1 }) : "") +

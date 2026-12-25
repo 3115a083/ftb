@@ -41,7 +41,7 @@ try{
  await gateway.onMessage(groupMessage('/updates@FtbSyntheticBot an'));assert.equal((await pools[2].query('SELECT updates FROM telegram_groups WHERE chat_id=-6001')).rows[0].updates,true);
  await gateway.onMessage(groupMessage('/steuerung@FtbSyntheticBot an'));await gateway.onMessage(groupMessage('/ftb@FtbSyntheticBot'));
  const groupButton=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.text==='▶ Jetzt spielen');assert.ok(groupButton);
- await gateway.onCallback({id:'group-smoke',from:{id:1},message:{chat:{id:-6001,type:'supergroup'},message_id:messages.length},data:groupButton.callback_data});assert.match(messages.at(-1).text,/Erfassung/);
+ await gateway.onCallback({id:'group-smoke',from:{id:1},message:{chat:{id:-6001,type:'supergroup'},message_id:messages.length},data:groupButton.callback_data});assert.match(messages.at(-1).text,/Standard[\s\S]*Schritt 1.*Seite A/);
  const before=messages.length;await gateway.onMessage(groupMessage('/verwaltung@FtbSyntheticBot'));assert.equal(messages.length,before);
  await gateway.onMessage(groupMessage('/ftb_trennen@FtbSyntheticBot'));assert.equal((await pools[0].query('SELECT * FROM gateway_groups WHERE chat_id=-6001')).rowCount,0);
  const forbidden=await fetch(instances[0].url+'/internal/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'callback',payload:q('field_add')})});assert.equal(forbidden.status,403);

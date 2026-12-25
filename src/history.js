@@ -11,12 +11,12 @@ const person = z.number().int().positive().max(2147483647);
 const team = z.array(person).min(1).max(20);
 const count = z.number().int().min(0).max(10000).optional();
 const measurement = z.strictObject({
-  person, hits: count, misses: count, received: count, distributed: count,
-  empty_round: z.number().int().min(1).max(10000).optional(),
+  person, hits: count, received: count, distributed: count,
+  empty_round: z.number().int().min(0).max(10000).optional(),
 });
 const game = z.strictObject({
   date: z.iso.date(),
-  profile: z.enum(["simple", "standard", "advanced"]).optional(),
+  profile: z.literal("standard").optional(),
   measurements: z.array(measurement).max(40).optional(),
   a: team,
   b: team.optional(),
@@ -105,7 +105,7 @@ async function inspect(c, data) {
     const day = (
       await c.query("SELECT profile FROM turbo_days WHERE played_on=$1", [date])
     ).rows[0];
-    const profile = day?.profile || profiles.get(date) || g.profile || "simple";
+    const profile = day?.profile || profiles.get(date) || g.profile || "standard";
     requireThat(!g.profile || g.profile === profile, "Erfassung am selben Spieltag muss übereinstimmen.");
     profiles.set(date, profile);
     lines[lines.length-1] += " · " + levels[profile];

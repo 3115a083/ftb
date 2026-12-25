@@ -2,8 +2,7 @@ export const METRICS = Object.freeze({
  received: { label: 'Strafbiere erhalten', direction: 1 },
  distributed: { label: 'Strafbiere verteilt', direction: -1 },
  hits: { label: 'Treffer', direction: -1 },
- misses: { label: 'Fehlwürfe', direction: 1 },
- empty_round: { label: 'Runden bis leer', direction: 1 },
+ empty_round: { label: 'Teamtreffer bis leer', direction: 1 },
 });
 export const LEADS = ['admin', 'lead'];
 export const BUSY = ['assigned', 'live', 'paused', 'pending', 'correction'];

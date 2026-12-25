@@ -62,11 +62,16 @@ export function dialogs({bot,drafts,draftFor,draftKey,groupChat,button,back,num,
   const field=f.fields[f.step];requireThat(field,'Bitte Speichern oder Verwerfen wählen.');
   let value=message.text||'';
   if(field.secret){await bot.deleteMessage(chat,message.message_id).catch(()=>{});drafts.delete(draftKey(id,chat));return f.submit({...f.values,[field.key]:value},`msg:${chat}:${message.message_id}`);}
-  if(field.type==='history'){
-   requireThat(!bot.mini&&!groupChat(chat)&&a?.role==='admin'&&message.document?.file_size>0&&message.document.file_size<=98304,'JSON-Dokument bis 96 KiB erforderlich.');
+  if(field.type==='history'||field.type==='html'){
+   requireThat(!bot.mini&&!groupChat(chat)&&a?.role==='admin'&&message.document?.file_size>0&&message.document.file_size<=98304,'Dokument bis 96 KiB erforderlich.');
    const file=message.document.file_id;
    const bytes=bot.downloadImage?Buffer.from(await bot.downloadImage(file),'base64'):await imageBytes(bot,file);
    requireThat(bytes.length<=98304,'Datei zu groß.');
+   if(field.type==='html'){
+    const html=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    requireThat(/<html[\s>]/i.test(html)&&!html.includes('\0'),'Vollständiges HTML-Dokument erforderlich.');
+    await forget(id,chat);return f.submit({file:html});
+   }
    try{value=JSON.parse(bytes.toString('utf8'))}catch{throw Error('Ungültige JSON-Datei.')}
    await forget(id,chat);
    try{return await f.submit({file:value})}catch(e){if(e.name==='ZodError')throw Error('Importformat prüfen.');throw e}

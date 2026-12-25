@@ -43,8 +43,23 @@ periodForm?.addEventListener('change',({target})=>{
  if(target.name==='day'||target.name==='year'){
   fields.from.value=fields.to.value='';
   if(target.name==='year')fields.day.value='';
+  else if(fields.day.value)fields.year.value='all';
  }else if(['from','to'].includes(target.name)){
   fields.day.value='';
   fields.year.value='all';
  }
+});
+document.addEventListener('click',event=>{
+ const badge=event.target.closest('button.medal');
+ if(!badge)return;
+ event.preventDefault();
+ const dialog=document.createElement('dialog');
+ dialog.className='medal-dialog';
+ dialog.setAttribute('aria-label',badge.ariaLabel);
+ for(const [tag,text] of [['strong',badge.ariaLabel],['p',badge.dataset.help],['button','Schließen']]){
+  const item=document.createElement(tag);item.textContent=text;dialog.append(item);
+  if(tag==='button')item.onclick=()=>dialog.close();
+ }
+ dialog.onclose=()=>{dialog.remove();badge.focus()};
+ document.body.append(dialog);dialog.showModal();
 });

@@ -17,8 +17,8 @@ export const seasonFields={
   titles:amount.optional(),tournamentGames:amount.optional()
  })).max(100).default([])
 };
-export const seasonOf=date=>Number(date.slice(0,4))-(date.slice(5,7)<'07'?1:0);
-export const seasonName=y=>y+'/'+String(y+1).slice(-2);
+export const seasonOf=date=>Number(date.slice(0,4));
+export const seasonName=y=>String(y);
 export function ratings(s){
  const {rounds,seconds,bonus,hitRate,penalties,tournamentGames,titles,wins,losses}=s;
  const score=x=>Number.isFinite(x)?Math.round(x):null;
@@ -61,7 +61,7 @@ export async function saveExtras(c,v){
 }
 export async function seasonTable(year,c=db){
  requireThat(Number.isInteger(year)&&year>=2000&&year<=2199,'Ungültige Saison.');
- const args=[year+'-07-01',(year+1)+'-07-01'];
+ const args=[year+'-01-01',(year+1)+'-01-01'];
  const people=(await c.query(`SELECT p.id,p.name,p.public_path,s.data FROM people p LEFT JOIN season_snapshots s
  ON s.person_id=p.id AND s.season=$1`,[year])).rows;
  const games=(await c.query(`SELECT r.person_id,m.played_on::text AS played_on,m.winning_side=r.side won,m.event_info info
@@ -74,7 +74,7 @@ export async function seasonTable(year,c=db){
   const r=byId.get(g.person_id);if(!r)continue;
   if(g.info?.tournament){r.cupGames++;if(g.won&&g.info.final)r.cupWins++}
   r[g.won?'wins':'losses']++;
-  if(g.played_on<=r.data?.through)r[g.won?'coveredWins':'coveredLosses']++;
+  if(g.played_on<=r.data?.through&&g.played_on>=(r.data?.since||'0000-01-01'))r[g.won?'coveredWins':'coveredLosses']++;
  }
  const rows=[];
  for(const r of byId.values()){
