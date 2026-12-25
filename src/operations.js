@@ -3,6 +3,7 @@ import { assignPath, ensureCatalog } from './catalog.js';
 import { parseImport, importEntries } from './imports.js';
 import { db } from './db.js';
 import { transact } from './transactions.js';
+import {scoreStamp,emptySide} from './awards.js';
 import { BUSY, LEADS, METRICS, cleanName, metricList, requireThat } from './rules.js';
 import { advanceKnockout, createGroupGames, createKnockout, qualificationPlan, assignGroups, setTieOrder } from './tournament.js';
 const lead=a=>requireThat(LEADS.includes(a?.role),'Nur die Turnierleitung darf das.');
@@ -159,6 +160,10 @@ export async function matchAction(actorId,id,action,data={},key){return transact
   await c.query("UPDATE match_ops SET status='live',resume_locked=false,version=version+1 WHERE id=$1",[m.id]);
  }else if(action==='report'){
   requireThat(canReport(a,m),'Keine Meldeberechtigung.');if(!privileged&&m.game_id)await checkHelper(c,actorId,m);requireThat(['live','paused','correction'].includes(m.status),'Meldung momentan nicht möglich.');requireThat(['A','B'].includes(data.side),'Gewinner fehlt.');
+  if(data.stamp){
+   const values=await metricValues(m.id,c),winner=emptySide(m.roster,values);
+   requireThat(scoreStamp(values)===data.stamp&&(!winner||winner===data.side),'Spielstand geändert. Bitte erneut prüfen.');
+  }
   if(m.profile)await c.query("UPDATE match_ops SET status='finished',winning_side=$1,reporter_id=$2,approved_by=$2,ended_at=now(),version=version+1 WHERE id=$3",[data.side,String(actorId),m.id]);
   else await c.query("UPDATE match_ops SET status='pending',winning_side=$1,reporter_id=$2,ended_at=coalesce(ended_at,now()),version=version+1 WHERE id=$3",[data.side,String(actorId),m.id]);
  }else if(action==='return'){

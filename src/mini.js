@@ -5,8 +5,8 @@ import {events} from './transactions.js';
 import {actor} from './operations.js';
 import {verifyTelegram} from './telegram-auth.js';
 const key=()=>randomBytes(24).toString('hex');
-const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>FTB</title><link rel="stylesheet" href="/assets/mini.css"><main>Verbindung wird hergestellt …</main><script src="https://telegram.org/js/telegram-web-app.js"></script><script src="/assets/mini.js"></script></html>';
-export function installMini(app,current){
+const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>FTB</title><link rel="stylesheet" href="/assets/mini.css?v=2"><main>Verbindung wird hergestellt …</main><script src="https://telegram.org/js/telegram-web-app.js"></script><script src="/assets/mini.js?v=2"></script></html>';
+export function installMini(app,current,now=Date.now){
  const sessions=new Map();
  let generation=0;
  events.on('match',()=>{
@@ -21,7 +21,7 @@ export function installMini(app,current){
   if(!req.is('application/json')||req.headers.origin!==new URL(process.env.SITE_URL).origin)return res.sendStatus(403);
   const {init,action,input,revision}=req.body||{};
   let token=req.headers.authorization?.match(/^Bearer ([a-f0-9]{48})$/)?.[1],s=sessions.get(token);
-  for(const [k,v] of sessions)if(v.until<Date.now())sessions.delete(k);
+  for(const [k,v] of sessions)if(v.until<=now())sessions.delete(k);
   if(init){
    if(typeof init!=='string'||init.length>8192)return res.sendStatus(400);
    const fingerprint=createHash('sha256').update(new URLSearchParams(init).get('hash')?.toLowerCase()||init).digest('hex');
@@ -33,7 +33,7 @@ export function installMini(app,current){
    const claim=await db.query("INSERT INTO mini_used VALUES($1,now()+interval '335 seconds') ON CONFLICT DO NOTHING",[fingerprint]);
    if(!claim.rowCount)return res.sendStatus(403);
    token=key();
-   s={id:user.id,epoch:member.auth_epoch,until:Date.now()+3600000,actions:new Map(),view:'home'};
+   s={id:user.id,epoch:member.auth_epoch,until:now()+3600000,deadline:now()+12*3600000,actions:new Map(),view:'home'};
    const match=/^game_(\d{1,9})$/.exec(user.start||'');
    if(match)s.view='match:'+match[1];
    const capture=async(chat,text,options)=>{
@@ -53,9 +53,11 @@ export function installMini(app,current){
    s.controller=createBotController(bridge,{username:runtime.username});
    sessions.set(token,s);
   }
-  if(!s||s.until<Date.now()||(await actor(s.id))?.auth_epoch!==s.epoch){sessions.delete(token);return res.sendStatus(403);}
+  if(!s||s.until<=now()||(await actor(s.id))?.auth_epoch!==s.epoch){sessions.delete(token);return res.sendStatus(403);}
+  const renew=()=>{s.until=Math.min(s.deadline,now()+3600000)};
   if(action==='watch'){
    if(!/^(match|subject):/.test(s.view)||s.wake)return res.sendStatus(409);
+   renew();
    if(s.generation!==generation)return res.json({changed:true});
    const finish=changed=>{clearTimeout(timer);delete s.wake;if(!res.destroyed&&!res.writableEnded)res.json({changed})};
    const timer=setTimeout(()=>finish(false),23000);
@@ -83,6 +85,7 @@ export function installMini(app,current){
     await s.controller.onCallback({id:key(),message,from,data});
    }
    if(!s.screen)return res.sendStatus(409);
+   renew();
    s.screen.revision=key();
    const draft=s.controller.drafts.get(String(s.id)),field=draft?.fields[draft.step];
    const notice=s.notice;s.notice=null;res.json({...s.screen,notice,token,form:!!draft,input:field&&!field.choices?(field.secret?'password':field.type==='photo'?'photo':'text'):null,live:/^(match|subject):/.test(s.view)&&!s.controller.drafts.size,home:s.view==='home'});
