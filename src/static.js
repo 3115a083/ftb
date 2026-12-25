@@ -1,12 +1,19 @@
 import http from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {open} from 'node:fs/promises';
+import {constants} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 const types={html:'text/html; charset=utf-8',css:'text/css',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',ico:'image/x-icon',woff2:'font/woff2'};
 const headers={'cache-control':'no-store','content-security-policy':"sandbox; default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 async function file(res,dir,name,status){
  const type=types[name.split('.').pop()];
  try{
-  const body=await readFile(dir+'/'+name);
+  const handle=await open(dir+'/'+name,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  let body;
+  try{
+   const stat=await handle.stat();
+   if(!stat.isFile()||stat.size>8*1024*1024)throw Error('invalid asset');
+   body=await handle.readFile();
+  }finally{await handle.close()}
   res.writeHead(status,{...headers,'content-type':type}).end(body);
  }catch{
   if(name!=='404.html'&&name!=='index.html')return file(res,dir,'404.html',404);
