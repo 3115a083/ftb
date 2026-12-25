@@ -33,7 +33,9 @@ function draw(){
   if(buttons.some(b=>b.kind==='metric'))row.className='score';
   for(const item of buttons){
    const b=el('button',item.text,row);b.disabled=!!item.disabled;
-   if(/abbruch|abbrechen|löschen|verwerfen/i.test(item.text))b.className='danger';
+   if(item.kind==='subject'&&item.text.includes('✅'))b.className='empty';
+   else if(/Spiel beenden|Sieg bestätigen/.test(item.text))b.className='primary finish';
+   else if(/abbruch|abbrechen|löschen|verwerfen/i.test(item.text))b.className='danger';
    else if(/weiter|jetzt spielen|speichern|fortsetzen|\+1|^✓/i.test(item.text)||item.kind==='match'&&state.home)b.className='primary';
    if(/zurück$|übersicht öffnen$|^übersicht$/i.test(item.text))back=item.id;
    b.onclick=()=>request({action:item.id});
@@ -71,9 +73,16 @@ async function request(payload){
   const r=await fetch('/app/api',{method:'POST',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+(state.token||'')},body:JSON.stringify({...payload,revision:state.revision})});
   if(!r.ok)throw Error(String(r.status));
   const next=await r.json();
-  connection.textContent='';state=next;draw();if(payload.action!=='refresh'&&!state.live)scrollTo(0,0);
+  root.inert=false;connection.textContent='';state=next;draw();if(payload.action!=='refresh'&&!state.live)scrollTo(0,0);
   if(!state.notice&&payload.action&&payload.action!=='refresh'&&!state.text.includes('⚠'))tg.HapticFeedback?.selectionChanged();
- }catch(e){root.replaceChildren();
+ }catch(e){
+ if(state.live&&e.message!=='403'){
+  connection.textContent=payload.action==='refresh'?'Verbindung unterbrochen. Neuer Abgleich folgt …':'Eingabe unbestätigt. Spielstand wird neu geladen …';
+  root.inert=true;
+  timer=setTimeout(()=>{if(!document.hidden)request({action:'refresh'})},2500);
+  return;
+ }
+ root.replaceChildren();
  if(state.token&&e.message!=='403'){
   connection.textContent='Aktion unbestätigt. Bitte den aktuellen Stand prüfen.';
   el('button','Stand neu laden').onclick=()=>request({action:'refresh'});

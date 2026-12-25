@@ -36,3 +36,15 @@ if(telegram){
 
 document.addEventListener('click',e=>document.querySelectorAll('.download-menu[open]').forEach(menu=>{if(!menu.contains(e.target))menu.open=false;}));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.download-menu[open]').forEach(menu=>{menu.open=false;menu.querySelector('summary').focus();});});
+
+const periodForm=document.querySelector('.period-picker form');
+periodForm?.addEventListener('change',({target})=>{
+ const fields=periodForm.elements;
+ if(target.name==='day'||target.name==='year'){
+  fields.from.value=fields.to.value='';
+  if(target.name==='year')fields.day.value='';
+ }else if(['from','to'].includes(target.name)){
+  fields.day.value='';
+  fields.year.value='all';
+ }
+});
