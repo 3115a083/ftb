@@ -46,7 +46,7 @@ test('guests are round-local, aggregate separately, and never enter personal ran
  await assert.rejects(()=>matchAction(3,m.id,'approve',{},key()),/Turnierleitung/);
  await matchAction(2,m.id,'approve',{},key());
  const stats=await turboStats(f.session.id);assert.equal(stats.rows.length,2);assert.equal(stats.guests.played,1);assert.equal(stats.guests.metrics.received,1);
- assert.equal(stats.rows.find(x=>x.id===f.alice.id).metrics.empty_round,2);assert.equal(stats.rows.find(x=>x.id===f.alice.id).metrics.received,0);
+ assert.equal(stats.rows.find(x=>x.id===f.alice.id).metrics.empty_round,1);assert.equal(stats.rows.find(x=>x.id===f.alice.id).metrics.received,0);
  assert.equal((await db.query('SELECT * FROM people')).rows.length,2);assert.match(statisticsCsv(stats),/Gäste gemeinsam/);
  const next=await createTurbo(2,{sessionId:f.session.id,sideA:[{personId:f.alice.id}],sideB:[{personId:f.bob.id}]},key());assert.equal((await getMatch(next.id)).roster.some(x=>x.guest_name),false);
  const pdf=await statisticsPdf(stats);assert.equal(pdf.subarray(0,4).toString(),'%PDF');
@@ -440,33 +440,33 @@ test('date inputs are calendar-validated and chart data excludes pending and unq
 import {today,saveGame,dayInfo,inviteTeam,joinTeam,fixDay} from '../src/matchday.js';
 import {parseValues} from '../src/day-menu.js';
 import {qualificationPlan} from '../src/tournament.js';
-test('Three capture levels, live scores without a field, corrections and historical dates',async()=>{
+test('Standard capture, live scores without a field, corrections and historical dates',async()=>{
  const {alice,bob,game}=await fixture();await matchAction(1,game.id,'cancel',{reason:'Test'},key());const date=await today();
- const config={a:[alice.id],b:[bob.id],date,profile:'advanced'};
+ const config={a:[alice.id],b:[bob.id],date,profile:'standard'};
  const {id}=await saveGame(3,config,key());const m=await getMatch(id);
- assert.equal(m.profile,'advanced');assert.equal(m.field_id,null);
- await metricAction(3,id,m.roster[0].id,'misses','add',key());
+ assert.equal(m.profile,'standard');assert.equal(m.field_id,null);
+ await metricAction(3,id,m.roster[0].id,'received','add',key());
  await metricAction(3,id,m.roster[0].id,'hits','add',key());
  await matchAction(3,id,'report',{side:'A',version:m.version},key());
  const done=await getMatch(id);assert.equal(done.status,'finished');
  await fixDay(4,id,done.version,'B',key());
  await assert.rejects(()=>fixDay(3,id,done.version,'A',key()),/geändert/);
- await assert.rejects(()=>saveGame(3,{...config,profile:'simple'},key()),/andere Erfassung/);
- await saveGame(3,{...config,date:'2021-12-31',profile:'simple',winner:'A'},key());
+ await assert.rejects(()=>saveGame(3,{...config,profile:'simple'},key()),/Erfassung/);
+ await saveGame(3,{...config,date:'2021-12-31',profile:'standard',winner:'A'},key());
  await saveGame(4,{...config,date:'2022-01-01',profile:'standard',winner:'B',values:parseValues('1 3 0 - 4','standard')},key());
  const r=(await turboStats(null,db,{year:'2022'})).rows.find(x=>x.id===alice.id);
  assert.equal(r.metrics.hits,3);assert.equal(r.metrics.received,0);assert.equal(r.metrics.distributed,null);
  assert.equal((await turboStats(null,db,{year:'2021'})).rows.find(x=>x.id===alice.id).wins,1);
- await assert.rejects(()=>saveGame(4,{...config,date:'2022-01-02',profile:'simple',winner:'B',values:{0:{hits:1}}},key()),/Messwert/);
+ await assert.rejects(()=>saveGame(4,{...config,date:'2022-01-02',profile:'simple',winner:'B',values:{0:{hits:1}}},key()),/Erfassung/);
  assert.equal(await dayInfo('2022-01-02'),undefined);
 });
-test('Team link allows a member to start simple games, no hidden metrics or role escalation',async()=>{
+test('Team link allows a member to start standard games, no hidden metrics or role escalation',async()=>{
  const {alice,bob,game}=await fixture();await matchAction(1,game.id,'cancel',{reason:'Test'},key());const {token}=await inviteTeam(1,true);
  await joinTeam({id:9,first_name:'Bea'},token);assert.equal((await actor(9)).role,'helper');
  await assert.rejects(()=>inviteTeam(9,true),/Administration/);
  await inviteTeam(1,false);await assert.rejects(()=>joinTeam({id:10},token),/ungültig/);
- const {id}=await saveGame(9,{a:[alice.id],b:[bob.id],date:await today(),profile:'simple'},key());
- await assert.rejects(()=>metricAction(9,id,0,'round','add',key()),/deaktiviert/);
+ const {id}=await saveGame(9,{a:[alice.id],b:[bob.id],date:await today(),profile:'standard'},key());
+ await metricAction(9,id,0,'round','add',key());
  await matchAction(9,id,'report',{side:'B'},key());
  assert.equal((await getMatch(id)).status,'finished');
 });
@@ -497,14 +497,14 @@ test('Historical balances and games only apply on explicit bot decision, once, w
  assert.equal((await insights(alice.id,{year:'2019'})).games,0);
  assert.equal((await insights(alice.id,{year:'2020'})).against[0].wins,1);
  await assert.rejects(()=>finishDraft(1,draft,v.version,key()),/erledigt/);
- await assert.rejects(()=>saveGame(1,{date:'2019-01-02',a:[alice.id],b:[bob.id],winner:'A',profile:'simple'},key()),/Gesamtbilanz/);
+ await assert.rejects(()=>saveGame(1,{date:'2019-01-02',a:[alice.id],b:[bob.id],winner:'A',profile:'standard'},key()),/Gesamtbilanz/);
 });
 test('Restricted public leaderboard never exposes history or exports',async()=>{
  const {configureSite}=await import('../src/site-control.js');
  const {alice,bob}=await fixture();
- await saveGame(3,{date:await today(),a:[alice.id],b:[bob.id],profile:'advanced',winner:'A',values:{0:{hits:3,misses:1}}},key());
+ await saveGame(3,{date:await today(),a:[alice.id],b:[bob.id],profile:'standard',winner:'A',values:{0:{hits:3}}},key());
  const detail=await insights(alice.id);
- assert.equal(detail.hits,3);assert.equal(detail.attempts,4);
+ assert.equal(detail.hits,3);assert.ok(!('attempts' in detail));
  await configureSite(1,{methods:['telegram'],sections:['ranking']},key());
  await loginServer(async base=>{
   const r=await fetch(base+'/statistik');assert.equal(r.status,200);const html=await r.text();
@@ -537,7 +537,7 @@ test('Team bot completes the day wizard, advances rounds and saves without a sec
  const from={id:3},chat={id:3,type:'private'};
  const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
  await ctl.home(3,3);
- for(const label of ['▶ Jetzt spielen','Erweitert','Alice','Auswahl übernehmen','Bob','Auswahl übernehmen','Überspringen','Überspringen','Jetzt starten','Alice','Fehlwürfe +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
+ for(const label of ['▶ Jetzt spielen','Alice','Auswahl übernehmen','Bob','Auswahl übernehmen','Überspringen','Überspringen','Jetzt starten','Alice','Strafbiere erhalten +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
  assert.match(msg.text,/Sieger: Alice/);
  const m=(await db.query("SELECT * FROM match_ops WHERE status='finished'")).rows[0];assert.equal(m.current_round,2);
 });
@@ -566,13 +566,13 @@ test('Invited Turbo member signs in without a manual website account and loses a
 });
 test('History import previews the day profile and assigns measured values to the named participant',async()=>{
  const {alice,bob}=await fixture();
- const game={date:'2020-03-01',a:[bob.id],b:[alice.id],winner:'B',measurements:[{person:alice.id,hits:3,misses:1}]};
- await assert.rejects(()=>draftHistory(1,{games:[{...game,profile:'standard'}]}),/Messwerte/);
- const {draft}=await draftHistory(1,{games:[{...game,profile:'advanced'}]});
+ const game={date:'2020-03-01',a:[bob.id],b:[alice.id],winner:'B',measurements:[{person:alice.id,hits:3}]};
+  assert.throws(()=>draftHistory(1,{games:[{...game,measurements:[{person:alice.id,misses:1}]}]}));
+ const {draft}=await draftHistory(1,{games:[{...game,profile:'standard'}]});
  const v=await previewDraft(1,draft);
- assert.match(v.lines[0],/Erweitert/);assert.match(v.lines[0],/Treffer 3/);
+ assert.match(v.lines[0],/Standard/);assert.match(v.lines[0],/Treffer 3/);
  await finishDraft(1,draft,v.version,key());
- assert.equal((await dayInfo(game.date)).profile,'advanced');
+ assert.equal((await dayInfo(game.date)).profile,'standard');
  assert.equal((await turboStats(null,db,{year:'2020'})).rows.find(r=>r.id===alice.id).metrics.hits,3);
 });
 
@@ -582,7 +582,7 @@ test('Integrated OAuth: DCR, Telegram consent, bound browser, PKCE, refresh and 
  const {revokeMcp}=await import('../src/mcp-consent.js');
  await fixture();
  const origin='https://mcp.example.org',resource=origin+'/mcp',redirect='https://chatgpt.com/connector_platform_oauth_redirect';
- const app=createMcpApp({MCP_ORIGIN:origin,MCP_ADMIN_ID:'1',MCP_IMPORTS:'1'},undefined,{getBotName:async()=> 'FtbSyntheticBot'});
+ const app=createMcpApp({MCP_ORIGIN:origin,MCP_ADMIN_ID:'1',MCP_IMPORTS:'1',MCP_CONTENT:'1'},undefined,{getBotName:async()=> 'FtbSyntheticBot'});
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  const base='http://127.0.0.1:'+server.address().port;
  const call=(path,body,headers={})=>fetch(base+path,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',...headers},body:new URLSearchParams(body),redirect:'manual'});
@@ -596,7 +596,7 @@ test('Integrated OAuth: DCR, Telegram consent, bound browser, PKCE, refresh and 
   assert.equal((await register('https://evil.example/callback')).status,400);
   const reg=await register(redirect);assert.equal(reg.status,201);const client=(await reg.json()).client_id;
   const verifier='v'.repeat(43),challenge=createHash('sha256').update(verifier).digest('base64url');
-  const auth=await fetch(base+'/authorize?'+new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource,scope:'stats:read imports:draft',state:'test-state'}),{redirect:'manual'});
+  const auth=await fetch(base+'/authorize?'+new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:'code',code_challenge:challenge,code_challenge_method:'S256',resource,scope:'stats:read imports:draft content:write',state:'test-state'}),{redirect:'manual'});
   assert.equal(auth.status,200);const html=await auth.text();const token=/start=mcp_turbo_([\w-]{32})/.exec(html)[1];const cookie=cookiePair(auth);
   assert.match(auth.headers.get('set-cookie'),/Secure/);
   assert.equal(auth.headers.get('referrer-policy'),'strict-origin');
@@ -622,11 +622,11 @@ test('Integrated OAuth: DCR, Telegram consent, bound browser, PKCE, refresh and 
   assert.equal((await call('/token',{...grant,resource:'https://other.example/mcp'})).status,400);
   assert.equal((await call('/token',{...grant,redirect_uri:'https://evil.example'})).status,400);
   const exchange=await call('/token',grant);assert.equal(exchange.status,200);const access=await exchange.json();assert.ok(access.access_token);assert.equal((await call('/token',grant)).status,400);
-  const tools=await rpc(access.access_token);assert.equal(tools.status,200);assert.match(await tools.text(),/prepare_history/);
+  const tools=await rpc(access.access_token);assert.equal(tools.status,200);const listing=await tools.text();for(const name of ['prepare_history','get_content','prepare_rules','set_awards'])assert.ok(listing.includes(name),name);
   const refresh={grant_type:'refresh_token',client_id:client,refresh_token:access.refresh_token,resource,scope:'stats:read'};
   const rotated=await call('/token',refresh);assert.equal(rotated.status,200);const next=await rotated.json();
   assert.equal((await rpc(access.access_token)).status,401);assert.equal((await call('/token',refresh)).status,400);
-  const read=await rpc(next.access_token);assert.equal(read.status,200);assert.doesNotMatch(await read.text(),/prepare_history/);
+  const read=await rpc(next.access_token);assert.equal(read.status,200);assert.doesNotMatch(await read.text(),/prepare_history|set_awards|prepare_rules/);
   await revokeMcp(1);assert.equal((await rpc(next.access_token)).status,401);
  } finally {await new Promise(r=>server.close(r));}
 });
@@ -737,11 +737,11 @@ test('Telegram group control is opt in, scoped to the current group, and never g
  assert.ok(options.some(b=>b.callback_data==='day:live'));assert.ok(!options.some(b=>b.callback_data==='manage'));
  const before=sent.length;await message(99,'/ftb');assert.equal(sent.length,before);
  await callback(3,'manage');assert.equal(sent.length,before);assert.match(answered.at(-1).text,/Keine Berechtigung/);
- await callback(1,'day:live');const profile=sent.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.includes('day:play:'));
- await callback(1,profile.callback_data);const owner=ctl.drafts.get('-4001:1');assert.ok(owner);
+ await callback(1,'day:live');
+ const owner=ctl.drafts.get('-4001:1');assert.ok(owner);
  const pick=sent.at(-1).options.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.startsWith('form:pick:'));
  await callback(3,pick.callback_data);assert.equal(owner.step,0);assert.equal(ctl.drafts.has('-4001:3'),false);
- await callback(3,profile.callback_data);assert.ok(ctl.drafts.get('-4001:3'));assert.notEqual(owner.nonce,ctl.drafts.get('-4001:3').nonce);
+ await callback(3,'day:live');assert.ok(ctl.drafts.get('-4001:3'));assert.notEqual(owner.nonce,ctl.drafts.get('-4001:3').nonce);
  await callback(1,pick.callback_data);assert.ok(owner.values.sideA.length);
  await message(1,'/abbrechen');assert.ok(!ctl.drafts.get('-4001:1'));assert.ok(ctl.drafts.get('-4001:3'));
  // Permissions come from FTB, not group membership or shared buttons.
@@ -751,7 +751,7 @@ test('Telegram group control is opt in, scoped to the current group, and never g
  await message(1,'/steuerung aus');const previous=sent.length;await callback(1,'day:live');assert.equal(sent.length,previous);
  // Another group does not inherit the binding.
  await message(1,'/ftb',{...chat,id:-4002});assert.equal(sent.length,previous);
- await db.query("UPDATE staff SET role='revoked' WHERE telegram_id=3");await message(1,'/steuerung an');await callback(3,profile.callback_data);assert.ok(!ctl.drafts.get('-4001:3')||ctl.drafts.get('-4001:3').step===0);
+ await db.query("UPDATE staff SET role='revoked' WHERE telegram_id=3");await message(1,'/steuerung an');await callback(3,'day:live');assert.ok(!ctl.drafts.get('-4001:3')||ctl.drafts.get('-4001:3').step===0);
 });
 
 test('Uploaded site PNG is also the favicon and empty logos return no icon',async()=>{
@@ -790,7 +790,7 @@ test('Compose group pins reserve separate chat IDs and reject copied callbacks a
 test('Live game controls have two player columns, targeted nonnegative corrections, confirmed cancellation and recovery',async()=>{
  const {saveGame,today}=await import('../src/matchday.js');
  const f=await fixture();await matchAction(1,f.game.id,'cancel',{reason:'Test'},key());
- const {id}=await saveGame(3,{date:await today(),profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());
+ const {id}=await saveGame(3,{date:await today(),profile:'standard',a:[f.alice.id],b:[f.bob.id]},key());
  const m=await getMatch(id),sid=m.roster.find(r=>r.person_id===f.alice.id).id,other=m.roster.find(r=>r.person_id===f.bob.id).id;
  let msg,seq=0;const alerts=[],ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return{message_id:++seq};},answerCallbackQuery:async(id,o)=>alerts.push(o),deleteMessage:async()=>{}});
  const q=(data,id=3)=>({id:key(),from:{id},data,message:{chat:{id,type:'private'},message_id:seq}});
@@ -801,18 +801,18 @@ test('Live game controls have two player columns, targeted nonnegative correctio
  assert.ok(rows().some(r=>r.some(b=>matchesLabel(b.text,'Pausieren'))&&r.some(b=>matchesLabel(b.text,'Spiel abbrechen'))));
  assert.ok(rows().some(r=>r.some(b=>matchesLabel(b.text,'Problem melden'))&&r.some(b=>matchesLabel(b.text,'Gewinner melden'))));
  await click('Alice');assert.ok(rows().some(r=>r[0].text.includes('Alice')&&matchesLabel(r[1].text,'Leer melden')));
- await click('Treffer +1');await click('Fehlwürfe +1');
+ await click('Treffer +1');await click('Strafbiere erhalten +1');
  await ctl.onCallback(q(`metric:${id}:${sid}:hits:minus`));
  let vals=await metricAction(3,id,other,'hits','add',key());assert.ok(vals);
  const {metricValues}=await import('../src/operations.js');
- vals=await metricValues(id);assert.equal(vals.find(v=>v.subject_id===sid&&v.metric==='hits').total,0);assert.equal(vals.find(v=>v.subject_id===sid&&v.metric==='misses').total,1);
+ vals=await metricValues(id);assert.equal(vals.find(v=>v.subject_id===sid&&v.metric==='hits').total,0);assert.equal(vals.find(v=>v.subject_id===sid&&v.metric==='received').total,1);
  await ctl.onCallback(q(`metric:${id}:${sid}:hits:minus`));assert.match(alerts.at(-1).text,/Kein positiver Wert/);
  await click('Leer melden');await click('Leer zurücknehmen');assert.ok(!(await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='empty_round'));
  await click('Runde weiter');assert.match(msg.text,/Alice/);assert.equal((await getMatch(id)).current_round,2);
  await click('Spiel abbrechen');assert.equal((await getMatch(id)).status,'live');assert.match(msg.text,/7 Tage/);
  await click('Verwerfen');assert.equal((await getMatch(id)).status,'live');
  await click('Spiel abbrechen');await click('Abbruch bestätigen');assert.equal((await getMatch(id)).status,'cancelled');
- assert.ok((await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='misses'));
+ assert.ok((await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='received'));
  assert.equal((await turboStats(null)).rows.length,0);
  await click('Spiel wiederherstellen');await click('Wiederherstellen bestätigen');assert.equal((await getMatch(id)).status,'paused');
  await click('Fortsetzen');assert.equal((await getMatch(id)).status,'live');
@@ -835,11 +835,11 @@ test('Personal pins survive navigation and controller restart; only participants
 test('Recovery never overrides a conflicting game and other Turbo members cannot cancel someone else’s game',async()=>{
  const f=await fixture();await matchAction(1,f.game.id,'cancel',{},key());
  const {saveGame,today}=await import('../src/matchday.js');
- const {id}=await saveGame(3,{date:await today(),profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());
+ const {id}=await saveGame(3,{date:await today(),profile:'standard',a:[f.alice.id],b:[f.bob.id]},key());
  await db.query("INSERT INTO staff(telegram_id,display_name,role) VALUES(99,'Unbeteiligt','helper')");
  await assert.rejects(()=>matchAction(99,id,'cancel',{},key()),/Beteiligte/);
  await matchAction(3,id,'cancel',{},key());
- const another=await saveGame(4,{date:await today(),profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());assert.ok(another.id);
+ const another=await saveGame(4,{date:await today(),profile:'standard',a:[f.alice.id],b:[f.bob.id]},key());assert.ok(another.id);
  await assert.rejects(()=>matchAction(3,id,'recover',{},key()),/bereits/);
 });
 
@@ -913,12 +913,12 @@ test('Date intervals, sessions, coverage, opponents and monthly gaps use the sam
  const {gameData,profile}=await import('../src/insights.js');
  const {months}=await import('../src/dashboard.js');
  const filter={from:'2020-01-01',to:'2020-03-31'};
- for(const [date,winner,values] of [['2020-01-01','A',{hits:3,misses:1,received:0}],['2020-01-01','B',{hits:5}],['2020-03-31','A',{hits:1,misses:5}],['2020-04-01','B',{hits:10,misses:0}]]){
-  await saveGame(1,{date,winner,a:[alice.id],b:[bob.id],profile:'advanced',values:{0:values}},key());
+ for(const [date,winner,values] of [['2020-01-01','A',{hits:3,received:0}],['2020-01-01','B',{hits:5}],['2020-03-31','A',{hits:1}],['2020-04-01','B',{hits:10}]]){
+  await saveGame(1,{date,winner,a:[alice.id],b:[bob.id],profile:'standard',values:{0:values}},key());
  }
  const data=await turboStats(null,db,filter,true),games=gameData(data),x=profile(games,alice.id);
  assert.deepEqual(months(games,data.period).map(m=>m.value),[2,0,1]);
- assert.equal(x.games,3);assert.equal(x.attempts,10);assert.equal(x.hits,4);assert.equal(x.covered,2);
+ assert.equal(x.games,3);assert.equal(x.hits,9);assert.equal(x.covered,3);assert.ok(!('attempts' in x));
  assert.equal(x.longest,null);assert.equal(x.against[0].wins,2);
  assert.equal(data.rows[0].metrics.received,0);assert.equal(data.rows[1].metrics.received,null);
  const s=(await dayInfo('2020-03-31')).session_id;
@@ -929,7 +929,7 @@ test('Date intervals, sessions, coverage, opponents and monthly gaps use the sam
   const html=await fetch(base+'/statistik?'+params).then(r=>r.text());
   assert.match(html,/Alice/);assert.ok(html.includes('s='+s+'&amp;year=all'));
   const detail=await fetch(base+'/personen/'+alice.id+'?'+params).then(r=>r.text());
-  assert.match(detail,/1 von 6 erfassten Würfen/);assert.doesNotMatch(detail.split("<h2>Spielhistorie</h2>").at(-1),/01\.01\.20/);
+  assert.doesNotMatch(detail,/Trefferquote|Fehlwürfe/);assert.doesNotMatch(detail.split("<h2>Spielhistorie</h2>").at(-1),/01\.01\.20/);
   const csv=await fetch(base+'/statistik/'+s+'.csv?'+params).then(r=>r.text());
   assert.match(csv,/"Alice";"1";"1";"0"/);
  });
@@ -1028,20 +1028,20 @@ test('season reconciles external games, cross-year totals, profiles and attendan
  assert.equal((await seasonTable(2020)).length,0);
  await finishDraft(1,draft,v.version,key());
  const rows=await seasonTable(2020),r=rows.find(x=>x.id===person);
- assert.equal(r.wins,4);assert.equal(r.losses,1);assert.equal(r.recorded,2);
- assert.equal(r.training.length,1);assert.equal(r.cupWins,2);
+ assert.equal(r.wins,3);assert.equal(r.losses,1);assert.equal(r.recorded,1);
+ assert.equal(r.training.length,1);assert.equal(r.cupWins,1);
  assert.equal(rows.find(x=>x.id===bob.id).played,0);
  assert.equal(r.attributes.Wurfgenauigkeit,76);
  assert.equal(r.attributes.Wurftechnik,59);
  assert.equal(r.attributes.Trinkgeschwindigkeit,95);
  assert.equal(r.attributes.Laufgeschwindigkeit,81);
  assert.equal(r.attributes.Flaschensicherheit,100);
- assert.equal(r.attributes.Erfahrung,64);
+ assert.equal(r.attributes.Erfahrung,62);
  assert.equal(ratings({}).Laufgeschwindigkeit,null);
- assert.equal(seasonOf('2021-06-30'),2020);
- assert.equal((await seasonTable(2021))[0].wins,1);
+ assert.equal(seasonOf('2021-06-30'),2021);
+ assert.equal((await seasonTable(2021))[0].wins,2);
  assert.match(await playerPanel({id:person,name:'Alice'},2020),/&lt;Test&gt;/);
- assert.match(await leaderboard(2020),/2020\/21/);
+ assert.match(await leaderboard(2020),/Saison 2020/);
  await assert.rejects(()=>draftHistory(1,{games:[games[0]]}),/bereits/);
  await assert.rejects(()=>draftHistory(1,{games:[{...games[0],b:[bob.id]}]}),/Gegner/);
  assert.equal((await db.query("SELECT 1 FROM people WHERE name='Guest club'")).rowCount,0);
@@ -1078,7 +1078,7 @@ test('optional ranking hides placement and preserves stats, including season and
  const {siteConfig,configureSite}=await import('../src/site-control.js');
  const {groupStatistics}=await import('../src/groups.js');
  const {dashboard}=await import('../src/dashboard.js');
- await saveGame(1,{date:'2020-07-12',a:[alice.id],b:[bob.id],winner:'B',profile:'simple'},key());
+ await saveGame(1,{date:'2020-07-12',a:[alice.id],b:[bob.id],winner:'B',profile:'standard'},key());
  const cfg=await siteConfig();
  assert.equal(cfg.turbo_ranking,true);
  await assert.rejects(()=>configureSite(3,{ranking:false},key()),/Administrator/);
@@ -1107,9 +1107,9 @@ test('optional ranking hides placement and preserves stats, including season and
 test('Empty team suggests a correctable result, rejects stale confirmation and shows medals',async()=>{
  const {saveGame,today}=await import('../src/matchday.js');
  const f=await fixture();await matchAction(1,f.game.id,'cancel',{reason:'Test'},key());
- const date=await today(),{id}=await saveGame(3,{date,profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());
+ const date=await today(),{id}=await saveGame(3,{date,profile:'standard',a:[f.alice.id],b:[f.bob.id]},key());
  const sid=(await getMatch(id)).roster[0].id;
- for(const metric of ['hits','hits','hits','distributed','distributed','empty_round'])await metricAction(3,id,sid,metric,'add',key());
+ for(const metric of ['hits','round','hits','round','hits','distributed','distributed','empty_round'])await metricAction(3,id,sid,metric,'add',key());
  let msg;
  const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return{message_id:1}},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
  const click=data=>ctl.onCallback({id:key(),from:{id:3},data,message:{chat:{id:3,type:'private'},message_id:1}});
@@ -1136,4 +1136,33 @@ test('Empty team suggests a correctable result, rejects stale confirmation and s
   for(const name of ['Knechtung','Hattrick','Die Hand Gottes','Durststiller'])assert.ok(html.includes(name),name);
   assert.ok((await get('/statistik?day='+date)).includes('Heute'));
  }finally{server.close()}
+});
+
+test('Admin content edits are revision checked, rules require bot confirmation',async()=>{
+ const {registerContent,contentMenu}=await import('../src/content.js');
+ const methods={};
+ registerContent((name,_,schema,fn)=>methods[name]=v=>fn(v),1);
+ const r=await methods.get_content();
+ const draft=await methods.prepare_rules({revision:r.revision,version:r.version,blocks:[{type:'heading',spans:[{text:'<Titel>',marks:['bold']}]}]});
+ assert.notEqual((await methods.get_content()).rules,'<Titel>');
+ await contentMenu({id:1,chat:1,a:await actor(1),key:key(),p:['content','save',draft.revision],send:()=>{},back:()=>[]});
+ const updated=await methods.get_content();
+ assert.match(updated.rules_html,/strong>&lt;Titel&gt;/);
+ await assert.rejects(()=>methods.set_awards(r),/Veraltet/);
+ await methods.set_awards(updated);
+ await assert.rejects(()=>methods.set_awards({...updated,definitions:[{condition:'execute'}]}));
+});
+
+test('Team hits at empty include teammates and follow corrections, independently of round',async()=>{
+ const f=await fixture();await matchAction(1,f.game.id,'cancel',{reason:'Test'},key());
+ const {id}=await saveGame(3,{date:await today(),profile:'standard',a:[f.alice.id,'Gast'],b:[f.bob.id]},key());
+ const [a,b,c]=(await getMatch(id)).roster;
+ const hit=(person,action='add')=>metricAction(3,id,person.id,'hits',action,key());
+ await hit(b);await hit(c);await hit(a);
+ await metricAction(3,id,a.id,'empty_round','add',key());
+ const empty=async()=> (await metricValues(id)).find(v=>v.metric==='empty_round').total;
+ assert.equal(await empty(),2);
+ await hit(b);assert.equal(await empty(),2);
+ await hit(b,'minus');assert.equal(await empty(),2);
+ await hit(a,'minus');assert.equal(await empty(),1);
 });

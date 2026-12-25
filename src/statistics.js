@@ -95,7 +95,7 @@ export async function turboStats(
   ).rows;
   const events = (
     await c.query(
-      `SELECT e.subject_id,e.metric,sum(e.amount)::float AS value FROM metric_events e JOIN match_ops m ON m.id=e.match_id WHERE ${where.join(" AND ")} AND e.undone_by IS NULL AND e.metric<>'round' GROUP BY e.subject_id,e.metric`,
+      `SELECT e.subject_id,e.metric,sum(e.amount)::float AS value FROM metric_events e JOIN match_ops m ON m.id=e.match_id WHERE ${where.join(" AND ")} AND e.undone_by IS NULL AND e.metric NOT IN ('round','misses') GROUP BY e.subject_id,e.metric`,
       args,
     )
   ).rows;

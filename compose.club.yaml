@@ -1,0 +1,198 @@
+name: ftb-deploy
+x-app: &app
+  image: ${FTB_IMAGE:-ghcr.io/3115a083/ftb:latest}
+  restart: unless-stopped
+  networks: [frontend, backend]
+  read_only: true
+  tmpfs: ["/tmp:size=32m"]
+  pids_limit: 128
+  stop_grace_period: 25s
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  depends_on:
+    db:
+      condition: service_healthy
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 45s
+    timeout: 5s
+    retries: 5
+    start_period: 60s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+services:
+  turnier:
+    labels: ["eu.beifang.ftb.control=turnier"]
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql://ftb_tournament:${TOURNAMENT_DB_PASSWORD:?Set TOURNAMENT_DB_PASSWORD}@db:5432/ftb_tournament
+      BOT_GATEWAY_URL: http://gateway:3000
+      MINI_APP_NAME: ${TURNIER_MINI_APP:-}
+      INSTANCE_ID: turnier
+      TELEGRAM_GROUP_ID: ${TURNIER_GROUP_ID:-}
+      INSTANCE_SECRET: ${TOURNAMENT_SECRET:?Set TOURNAMENT_SECRET}
+      INSTANCE_MODE: classic
+      TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:?Set TELEGRAM_ADMIN_IDS}
+      SITE_URL: ${TOURNAMENT_URL:-https://turnier.example.org}
+      ALLOW_HTTP_TEST: ${ALLOW_HTTP_TEST:-0}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      PG_POOL_MAX: 4
+  turbo:
+    networks: [frontend, backend, control]
+    volumes: ["${FTB_PAGES:-./pages}:/pages"]
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql://ftb_turbo:${TURBO_DB_PASSWORD:?Set TURBO_DB_PASSWORD}@db:5432/ftb_turbo
+      BOT_GATEWAY_URL: http://gateway:3000
+      MINI_APP_NAME: ${TURBO_MINI_APP:-}
+      CONTROL_SECRET: ${FTB_CONTROL_SECRET:?Set FTB_CONTROL_SECRET}
+      INSTANCE_ID: turbo
+      TELEGRAM_GROUP_ID: ${TURBO_GROUP_ID:-}
+      INSTANCE_SECRET: ${TURBO_SECRET:?Set TURBO_SECRET}
+      INSTANCE_MODE: turbo
+      TURBO_PRIVATE: ${TURBO_PRIVATE:-1}
+      TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS}
+      SITE_URL: ${TURBO_URL:-https://turbo.example.org}
+      ALLOW_HTTP_TEST: ${ALLOW_HTTP_TEST:-0}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      PG_POOL_MAX: 4
+  gateway:
+    <<: *app
+    command: [node, src/gateway.js]
+    environment:
+      DATABASE_URL: postgresql://ftb_gateway:${GATEWAY_DB_PASSWORD:?Set GATEWAY_DB_PASSWORD}@db:5432/ftb_gateway
+      FTB_TOPICS: ${FTB_TOPICS:-0}
+      FTB_SHARE_URL: ${FTB_SHARE_URL:-}
+      FTB_MODERN: ${FTB_MODERN:-0}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
+      GATEWAY_INSTANCES: >-
+        [{"id":"turnier","name":"Tagesturnier","groupChatId":"${TURNIER_GROUP_ID:-}","url":"http://turnier:3000","secret":"${TOURNAMENT_SECRET}"},{"id":"turbo","name":"Turbo","groupChatId":"${TURBO_GROUP_ID:-}","url":"http://turbo:3000","secret":"${TURBO_SECRET}"}]
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: [postgres, -c, shared_buffers=64MB, -c, max_connections=40]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      TOURNAMENT_SECRET: ${TOURNAMENT_DB_PASSWORD}
+      TURBO_SECRET: ${TURBO_DB_PASSWORD}
+      GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD}
+    volumes:
+      - ftb-deploy-db:/var/lib/postgresql/data
+    configs:
+      - source: ftb-init
+        target: /docker-entrypoint-initdb.d/10-ftb.sql
+        mode: 0444
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U postgres]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  mcp:
+    image: ${FTB_IMAGE:-ghcr.io/3115a083/ftb:latest}
+    command: [node, src/mcp.js]
+    restart: unless-stopped
+    networks: [frontend, backend]
+    read_only: true
+    tmpfs: ["/tmp:size=32m"]
+    pids_limit: 128
+    stop_grace_period: 25s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      turbo:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://ftb_turbo:${TURBO_DB_PASSWORD:?}@db:5432/ftb_turbo
+      MCP_ORIGIN: ${MCP_ORIGIN:?Set MCP_ORIGIN}
+      MCP_AUTH_MODE: ${MCP_AUTH_MODE:-telegram}
+      MCP_ISSUER: ${MCP_ISSUER:-}
+      MCP_JWKS_URL: ${MCP_JWKS_URL:-}
+      MCP_SUBJECT: ${MCP_SUBJECT:-}
+      MCP_REDIRECT_URIS: ${MCP_REDIRECT_URIS:-}
+      BOT_GATEWAY_URL: http://gateway:3000
+      INSTANCE_ID: turbo
+      INSTANCE_SECRET: ${TURBO_SECRET:?Set TURBO_SECRET}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      MCP_ADMIN_ID: ${MCP_ADMIN_ID:?Set MCP_ADMIN_ID}
+      MCP_IMPORTS: ${MCP_IMPORTS:-0}
+      MCP_CONTENT: ${MCP_CONTENT:-0}
+      MCP_PSEUDONYMS: ${MCP_PSEUDONYMS:-1}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 60s
+      timeout: 5s
+
+  ftb-static:
+    image: ${FTB_IMAGE:-ghcr.io/3115a083/ftb:latest}
+    command: [node, src/static.js]
+    restart: unless-stopped
+    networks: [frontend]
+    volumes: ["${FTB_PAGES:-./pages}:/pages:ro"]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 64
+    mem_limit: 128m
+    logging: &small-log
+      driver: json-file
+      options: {max-size: 5m, max-file: "2"}
+  turnier-control:
+    image: ${FTB_IMAGE:-ghcr.io/3115a083/ftb:latest}
+    command: [node, src/turnier-control.js]
+    restart: unless-stopped
+    networks: [control]
+    group_add: ["${DOCKER_GID:?Set DOCKER_GID}"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    environment:
+      CONTROL_PROJECT: ${COMPOSE_PROJECT_NAME:-ftb-deploy}
+      CONTROL_SECRET: ${FTB_CONTROL_SECRET:?Set FTB_CONTROL_SECRET}
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 48
+    mem_limit: 96m
+    logging: *small-log
+networks:
+  control:
+    internal: true
+  frontend:
+    external: true
+    name: newt
+  backend:
+    internal: true
+volumes:
+  ftb-deploy-db:
+
+configs:
+  ftb-init:
+    content: |
+      \getenv tournament_password TOURNAMENT_SECRET
+      \getenv turbo_password TURBO_SECRET
+      \getenv gateway_password GATEWAY_DB_PASSWORD
+      CREATE USER ftb_tournament WITH PASSWORD :'tournament_password';
+      CREATE USER ftb_turbo WITH PASSWORD :'turbo_password';
+      CREATE USER ftb_gateway WITH PASSWORD :'gateway_password';
+      CREATE DATABASE ftb_tournament OWNER ftb_tournament;
+      CREATE DATABASE ftb_turbo OWNER ftb_turbo;
+      CREATE DATABASE ftb_gateway OWNER ftb_gateway;
+      REVOKE CONNECT ON DATABASE ftb_tournament FROM PUBLIC;
+      REVOKE CONNECT ON DATABASE ftb_turbo FROM PUBLIC;
+      REVOKE CONNECT ON DATABASE ftb_gateway FROM PUBLIC;
+      GRANT CONNECT ON DATABASE ftb_tournament TO ftb_tournament;
+      GRANT CONNECT ON DATABASE ftb_turbo TO ftb_turbo;
+      GRANT CONNECT ON DATABASE ftb_gateway TO ftb_gateway;

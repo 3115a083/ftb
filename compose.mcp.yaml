@@ -29,6 +29,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-0}
       MCP_ADMIN_ID: ${MCP_ADMIN_ID:?Set MCP_ADMIN_ID}
       MCP_IMPORTS: ${MCP_IMPORTS:-0}
+      MCP_CONTENT: ${MCP_CONTENT:-0}
       MCP_PSEUDONYMS: ${MCP_PSEUDONYMS:-1}
     logging:
       driver: json-file

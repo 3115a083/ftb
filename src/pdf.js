@@ -29,11 +29,18 @@ function decodeHtml(s) {
 }
 
 function drawFormattedRules(doc, html) {
-  const tokens = String(html || '').split(/(<\/?(?:strong|b|em|i|u|s|code|pre|a)(?:\s+href="[^"]*")?>|<br\s*\/?>)/gi);
+  const tokens = String(html || '').split(/(<\/?(?:strong|b|em|i|u|s|code|pre|a|h3|h4|p|blockquote)(?:\s+href="[^"]*")?>|<br\s*\/?>)/gi);
   const style = { bold: false, italic: false, underline: false, strike: false, code: false };
   for (const token of tokens) {
     if (!token) continue;
     const lower = token.toLowerCase();
+    if (['<p>','<blockquote>'].includes(lower)) continue;
+    if (['<h3>','<h4>'].includes(lower)) {style.heading=lower==='<h3>'?15:12;continue}
+    if (['</p>','</blockquote>','</h3>','</h4>','</pre>'].includes(lower)){
+      style.heading=0;style.code=false;doc.text('\n',{continued:true});continue;
+    }
+    if (lower.startsWith('<a ')){style.url=decodeHtml(token.split('"')[1]);continue}
+    if (lower==='</a>'){style.url=null;continue}
     if (lower.startsWith('<br')) { doc.text('\n', { continued: true }); continue; }
     if (lower === '<strong>' || lower === '<b>') { style.bold = true; continue; }
     if (lower === '</strong>' || lower === '</b>') { style.bold = false; continue; }
@@ -52,7 +59,8 @@ function drawFormattedRules(doc, html) {
     else if (style.bold && style.italic) font = 'Helvetica-BoldOblique';
     else if (style.bold) font = 'Helvetica-Bold';
     else if (style.italic) font = 'Helvetica-Oblique';
-    doc.font(font).fontSize(10.5).text(decodeHtml(token), {
+    doc.font(style.heading?'Helvetica-Bold':font).fontSize(style.heading||10.5).text(decodeHtml(token), {
+      link:style.url||null,
       continued: true,
       underline: style.underline,
       strike: style.strike,
@@ -144,7 +152,7 @@ export async function statisticsPdf(stats) {
   let page=0;
   function header(){page++;d.font(face).fillColor('#122d26').fontSize(16).text(stats.session.name,36,32,{width:730,height:44,ellipsis:true});
    d.fontSize(9).fillColor('#475569').text(`Statistik | Nur freigegebene Spiele${stats.ranking===false?'':' | Mindestspielzahl: '+stats.session.min_games}`,36,80);
-   d.text('Leere Werte: nicht erfasst. Runden bis leer: Durchschnitt erfasster Abschlüsse.',36,96);
+   d.text('Leere Werte: nicht erfasst. Teamtreffer bis leer: Durchschnitt erfasster Abschlüsse.',36,96);
    let x=36;for(const col of columns){d.rect(x,120,col.width,42).fill('#e6efe9');d.fillColor('#173e32').fontSize(9).text(col.label,x+5,127,{width:col.width-10,height:32});x+=col.width;}
    d.fontSize(8).fillColor('#64748b').text(`Seite ${page}`,36,d.page.height-28,{lineBreak:false});d.y=162;
   }

@@ -229,3 +229,29 @@ CREATE TABLE IF NOT EXISTS season_snapshots(
 );
 CREATE INDEX IF NOT EXISTS season_by_year ON season_snapshots(season);
 ALTER TABLE event_control ADD COLUMN IF NOT EXISTS turbo_ranking boolean NOT NULL DEFAULT true;
+
+-- Preserve legacy raw events for audit, but exclude retired metrics from all views.
+CREATE TABLE IF NOT EXISTS ftb_content (
+ id int PRIMARY KEY CHECK(id=1), revision int NOT NULL DEFAULT 1, definitions jsonb,
+ draft jsonb, author bigint, page_version int
+);
+ALTER TABLE metric_events ADD COLUMN IF NOT EXISTS original_empty_round int;
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM ftb_content WHERE id=1) THEN
+  UPDATE metric_events e SET original_empty_round=e.amount, amount=(
+   SELECT count(*) FROM metric_events h JOIN match_roster hr ON hr.id=h.subject_id
+   WHERE h.match_id=e.match_id AND h.metric='hits' AND h.amount>0 AND h.undone_by IS NULL
+    AND h.id<e.id AND hr.side=r.side
+  ) FROM match_roster r,match_ops m WHERE r.id=e.subject_id AND m.id=e.match_id
+    AND e.metric='empty_round' AND e.round_no IS NOT NULL AND NOT m.recorded_later;
+  UPDATE season_snapshots SET data=data||jsonb_build_object('since',season::text||'-07-01');
+  UPDATE turbo_sessions SET metrics='["hits","received","distributed","empty_round"]',
+    name=regexp_replace(name,' · (Einfach|Erweitert)$',' · Standard')
+    WHERE id IN (SELECT session_id FROM turbo_days);
+  UPDATE turbo_days SET profile='standard' WHERE profile<>'standard';
+  INSERT INTO ftb_content(id) VALUES(1);
+ END IF;
+END $$;
+UPDATE turbo_sessions SET metrics=metrics-'misses',tiebreakers=tiebreakers-'misses' WHERE metrics ? 'misses' OR tiebreakers ? 'misses';
+UPDATE event_control SET metrics=metrics-'misses',tiebreakers=tiebreakers-'misses',turbo_tiebreakers=turbo_tiebreakers-'misses' WHERE metrics ? 'misses' OR tiebreakers ? 'misses' OR turbo_tiebreakers ? 'misses';

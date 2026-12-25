@@ -34,7 +34,7 @@ export async function seasonMenu({p,id,chat,send,ask,peopleChoices,button,back})
     await saveExtras(c,{trainings:[{date,event,location,people:ids}]});
     return {audit:{date,count:ids.length}};
    });
-   else await saveGame(id,{date,profile:(await dayInfo(date))?.profile||'simple',a:ids,b:[opponent],winner,
+   else await saveGame(id,{date,profile:(await dayInfo(date))?.profile||'standard',a:ids,b:[opponent],winner,
     info:{event,location,phase,tournament:!!phase,final:/^finale$/i.test(phase||''),external:true}},k);
    return send(chat,training?'Teilnahme gespeichert.':'Ergebnis gespeichert.',[back('team_menu')]);
   }});

@@ -46,7 +46,7 @@ export function buttonLabel(text,data=''){
   const metric=data.startsWith('metric:')?data.split(':'):null;
   const symbol=labels.get(label)||
     (label.startsWith('Freigaben (')?'✅':label.startsWith('Laufende Spiele (')?'▶️':label.startsWith('Werte: ')?'📊':label.startsWith('Import #')?'📥':
-      metric?.[4]==='zero'?'0️⃣':metric?.[3]==='hits'?'🎯':metric?.[3]==='misses'?'✖️':metric?.[3]==='empty_round'?'🍺':['received','distributed'].includes(metric?.[3])?'🍺':
+      metric?.[4]==='zero'?'0️⃣':metric?.[3]==='hits'?'🎯':metric?.[3]==='empty_round'?'🍺':['received','distributed'].includes(metric?.[3])?'🍺':
       data.startsWith('match:')?({'Läuft':'▶️','Pausiert':'⏸️','Wartet auf Freigabe':'✅','Abgeschlossen':'🏁','Abgesagt':'❌','Korrektur erforderlich':'⚠️','Offen':'📋','Zugewiesen':'📍'})[label.split(' · ')[0]]:null)||
     (data.startsWith('form:save:')?'✅':null);
   return [...(symbol?symbol+' '+label:label)].slice(0,60).join('');

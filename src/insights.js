@@ -13,7 +13,7 @@ export function gameData(stats) {
       unknown: seat.recorded_later || !seat.started_at,
       started: seat.started_at,
       rounds:
-        !seat.recorded_later && seat.profile && seat.profile !== "simple"
+        !seat.recorded_later && seat.profile
           ? seat.current_round
           : null,
     };
@@ -25,7 +25,6 @@ export function gameData(stats) {
         side: seat.side,
         won: seat.side === seat.winning_side,
         hits: metric("hits"),
-        misses: metric("misses"),
         received: metric("received"),
       });
     matches.set(game.id, game);
@@ -56,7 +55,6 @@ export function profile(matches, person) {
     days = new Map();
   let covered = 0,
     hits = 0,
-    attempts = 0,
     run = 0,
     longest = 0;
   for (const game of games) {
@@ -74,10 +72,9 @@ export function profile(matches, person) {
       day.times.has(String(game.started_at));
     day.times.add(String(game.started_at));
     days.set(game.played_on, day);
-    if (game.hits != null && game.misses != null) {
+    if (game.hits != null) {
       covered++;
       hits += game.hits || 0;
-      attempts += (game.hits || 0) + (game.misses || 0);
     }
     run = game.won ? run + 1 : 0;
     longest = Math.max(run, longest);
@@ -109,7 +106,6 @@ export function profile(matches, person) {
     longest: ordered ? longest : null,
     run: ordered ? run : null,
     hits,
-    attempts,
     covered,
     withYou: sorted(withYou),
     against: sorted(against),
@@ -122,7 +118,7 @@ export function renderInsights(x, esc) {
       ? `<details class="card comparisons"><summary>${title}</summary><table><thead><tr><th>Name</th><th>Siege / Spiele</th><th>Quote</th></tr></thead><tbody>${list.map((p) => `<tr><td>${esc(p.name)}</td><td>${p.wins} / ${p.played}</td><td>${p.played < 3 ? "ab 3 Spielen" : Math.round((p.wins * 100) / p.played) + " %"}</td></tr>`).join("")}</tbody></table></details>`
       : "";
   return `<section class="card form-panel"><h3>Form und Aktivität</h3><p>${x.days} Spieltage · ${(x.games / x.days).toLocaleString("de-DE", { maximumFractionDigits: 1 })} Spiele pro Tag</p>${x.form ? `<div class="streak" aria-label="Letzte Spiele, neuestes rechts">${x.form.map((v) => `<span aria-label="${v === "S" ? "Sieg" : "Niederlage"}" class="${v === "S" ? "won" : "lost"}">${v}</span>`).join("")}</div><p>Siege in Folge · aktuell ${x.run} · Rekord ${x.longest}</p>` : "<p>Keine Serie verfügbar. Die Reihenfolge nachgetragener Spiele ist unbekannt.</p>"}
- ${x.attempts ? `<p><b>${((x.hits * 100) / x.attempts).toLocaleString("de-DE", { maximumFractionDigits: 1 })} % Trefferquote</b> · ${x.hits} von ${x.attempts} erfassten Würfen · ${x.covered} von ${x.games} Spielen vollständig erfasst</p>` : ""}</section>
+</section>
  ${
    x.history.length > 1
      ? '<details class="card"><summary>Verlauf nach Spieltag</summary>' +
