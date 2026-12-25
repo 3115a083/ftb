@@ -66,7 +66,11 @@ try{
  const liveGame=await createTurbo(1,{sessionId:session.id,sideA:[{personId:other.id}],sideB:[{personId:person.id},{guestName:'Gast aktuell'}]},'smoke-new');await matchAction(1,liveGame.id,'assign',{fieldId:field.id,helperId:'1'},'smoke-new-assign');await matchAction(1,liveGame.id,'start',{},'smoke-new-start');const liveRoster=(await getMatch(liveGame.id)).roster;await metricAction(1,liveGame.id,liveRoster[0].id,'hits','add','smoke-new-hit');
  await page.reload();await page.getByText('Werte vorläufig',{exact:false}).first().waitFor();assert.ok(await page.locator('#favorite-matches .match:not([hidden])').count());await page.screenshot({path:new URL('../test-artifacts/live-mobile-dark.png',import.meta.url).pathname,fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await page.goto(base+'/personen/'+person.id);assert.ok(!/\/personen\/\d+$/.test(new URL(page.url()).pathname));await page.getByRole('heading',{name:'Spielhistorie'}).waitFor();await page.screenshot({path:new URL('../test-artifacts/person-mobile-dark.png',import.meta.url).pathname,fullPage:true});
- await page.goto(base+'/statistik?year=2025');assert.match(await page.locator('tbody').innerText(),/Noch keine freigegebenen/);await page.goto(base+'/statistik');assert.equal(await page.locator('tbody tr').count(),2);assert.match(await page.locator('main h3').first().innerText(),/^Jahresrangliste/);await page.getByText('Zeitraum und Sitzung ändern').click();assert.equal(await page.locator('select[name=s] option[value=gesamt]').innerText(),'Alle Spiele');
+ await page.goto(base+'/statistik?year=2025');assert.match(await page.locator('tbody').innerText(),/Noch keine freigegebenen/);await page.goto(base+'/statistik');assert.equal(await page.locator('tbody tr').count(),2);assert.match(await page.locator('main h3').first().innerText(),/^Jahresrangliste/);const todayLink=page.locator('.date-shortcuts').getByText('Heute',{exact:true});
+ await todayLink.click();
+ assert.match(new URL(page.url()).searchParams.get('day')||'',/^\d{4}-\d{2}-\d{2}$/);
+ await page.goto(base+'/statistik');
+ await page.getByText('Spieltag oder Zeitraum wählen').click();assert.equal(await page.locator('select[name=s] option[value=gesamt]').innerText(),'Alle Spiele');
  await page.setViewportSize({width:360,height:800});
  for(const theme of ['light','dark']){
   await page.evaluate(t=>window.ftbTheme.set(t),theme);

@@ -1103,3 +1103,37 @@ test('optional ranking hides placement and preserves stats, including season and
  const result=await turboStats(null,db,{year:'2020'});
  assert.equal(result.rows[0].name,'Bob');assert.equal(result.rows[0].place,1);
 });
+
+test('Empty team suggests a correctable result, rejects stale confirmation and shows medals',async()=>{
+ const {saveGame,today}=await import('../src/matchday.js');
+ const f=await fixture();await matchAction(1,f.game.id,'cancel',{reason:'Test'},key());
+ const date=await today(),{id}=await saveGame(3,{date,profile:'advanced',a:[f.alice.id],b:[f.bob.id]},key());
+ const sid=(await getMatch(id)).roster[0].id;
+ for(const metric of ['hits','hits','hits','distributed','distributed','empty_round'])await metricAction(3,id,sid,metric,'add',key());
+ let msg;
+ const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return{message_id:1}},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
+ const click=data=>ctl.onCallback({id:key(),from:{id:3},data,message:{chat:{id:3,type:'private'},message_id:1}});
+ const buttons=()=>msg.options.reply_markup.inline_keyboard.flat();
+ await click('match:'+id);
+ assert.match(buttons()[0].text,/Spiel beenden/);
+ assert.ok(buttons().some(b=>b.text.includes('Leer · Alice')));
+ await click(buttons()[0].callback_data);
+ assert.match(msg.text,/KNECHTUNG/);
+ assert.match(msg.text,/Gruppe A · Alice/);
+ const stale=buttons()[0].callback_data;
+ await metricAction(3,id,sid,'empty_round','clear',key());
+ await click(stale);
+ assert.equal((await getMatch(id)).status,'live');
+ await click('metric:'+id+':'+sid+':empty_round:add');
+ await click(buttons()[0].callback_data);
+ await click(buttons()[0].callback_data);
+ assert.equal((await getMatch(id)).winning_side,'A');
+ const {app}=await import('../src/index.js'),server=app.listen(0,'127.0.0.1');
+ await new Promise(r=>server.once('listening',r));
+ try{
+  const get=path=>fetch('http://127.0.0.1:'+server.address().port+path).then(r=>r.text());
+  const html=await get('/spiele/'+id);
+  for(const name of ['Knechtung','Hattrick','Die Hand Gottes','Durststiller'])assert.ok(html.includes(name),name);
+  assert.ok((await get('/statistik?day='+date)).includes('Heute'));
+ }finally{server.close()}
+});

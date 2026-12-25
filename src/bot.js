@@ -43,6 +43,7 @@ const clipped=s=>String(s).length>45?String(s).slice(0,42)+'...':String(s);
 const retryableDatabaseError=e=>/^(08|40|53|57P|55P03|ECONN|ETIMEDOUT)/.test(e.code||'')||/^(Connection terminated|timeout exceeded when trying to connect)/i.test(e.message||'');
 const privateMessage=m=>m?.chat?.type==='private'&&m.from?.id;
 const groupChat=chat=>String(chat).startsWith('-');
+import {emptySide,scoreStamp,awards,valueMap,medals} from './awards.js';
 const groupAction=data=>/^(?:home|abort|noop|overview|annual|list:(?:mine|active|pending|planned|finished|cancelled|all):\d+|match:\d+|subject:\d+:\d+|zeros:\d+:\d+|metric:.*|winner:\d+|report(?:_preview)?:.*|approve:.*|do:(?:start|pause|resume):.*|problem:\d+|fields|(?:field|field_confirm|field_do|suggest|assign|move|pickhelper|helper|assign_check|assign_do|move_do|more|lock|coordinator|cancel|recover|correct|return|classic_guests):.*|form:.*|day:(?:live|past|history|detail:\d+|play:.*|again:\d+|correct:\d+))$/.test(data);
 const draftKey=(id,chat=id)=>groupChat(chat)?String(chat)+':'+id:String(id);
 
@@ -111,6 +112,9 @@ export function createBotController(bot,{username}={}){
  async function showMatch(chat,id,matchId,subjectId=null,messageId=null){
   const a=await actor(id);requireThat(a,'Keine Berechtigung.');const m=await getMatch(matchId),isLead=LEADS.includes(a.role),controller=!!m.profile||isLead||String(m.helper_id)===String(id),participant=m.session_id&&m.roster.some(r=>r.person_id&&r.person_id===a.person_id);
   const values=await metricValues(m.id),config=(await db.query(m.session_id?'SELECT metrics FROM turbo_sessions WHERE id=$1':'SELECT metrics FROM event_control WHERE id=$1',[m.session_id||1])).rows[0];
+  const winner=emptySide(m.roster,values);
+  const result=awards({...m,values:valueMap(values),metrics:config.metrics},
+   m.status==='finished'&&config.metrics.includes('misses')?(await db.query("SELECT subject_id,metric,amount FROM metric_events WHERE match_id=$1 AND undone_by IS NULL ORDER BY id",[m.id])).rows:[]);
   if(!messageId||bot.mini&&!subjectId)await pins.reconcile(m.id).catch(()=>{});
   const scoring=m.profile!=='simple'&&['live','correction'].includes(m.status);
   const subjects=scoring?m.roster.filter(r=>m.profile||isLead||(String(m.helper_id)===String(id)&&!participant)||(m.session_id&&r.person_id&&r.person_id===a.person_id)||(r.guest_name&&String(m.coordinator_id)===String(id))):[];
@@ -119,18 +123,23 @@ export function createBotController(bot,{username}={}){
   let text=`${m.profile?displayDate(m.played_on)+' · '+levels[m.profile]:(m.field_name||'Kein Feld')} · ${LABELS[m.status]}\n${title(m)}\nRunde ${m.current_round}`;
   if(!m.profile)text+='\nBetreuung: '+(m.helper_name||'Noch nicht zugewiesen');
   if(m.winning_side&&m.status!=='cancelled')text+='\nSieger: '+sideName(m,m.winning_side);
+  if(result.shutout&&['pending','finished'].includes(m.status))text+='\n⚡ KNECHTUNG · Gruppe '+(m.winning_side==='A'?'B':'A')+' ohne eigenen Treffer';
   if(m.reason)text+='\nHinweis: '+m.reason;
   if(m.status==='cancelled'&&m.cancelled_at)text+='\nAbgebrochen: '+displayDate(String(new Date(m.cancelled_at).toISOString()).slice(0,10))+' · Wiederherstellung innerhalb '+RECOVERY_DAYS+' Tagen.';
   if(selected){text+='\n\n'+selected.name+'\n'+config.metrics.map(k=>METRICS[k].label+': '+(values.find(v=>v.subject_id===selected.id&&v.metric===k)?.total??'–')).join(' · ');}
-  else if(!active&&m.status!=='cancelled')for(const r of m.roster){const vals=values.filter(x=>x.subject_id===r.id);if(vals.length)text+='\n'+r.name+': '+vals.map(x=>METRICS[x.metric].label+' '+x.total).join(', ');}
+  else if(!active&&m.status!=='cancelled')for(const r of m.roster){const vals=values.filter(x=>x.subject_id===r.id);if(vals.length)text+='\n'+r.name+result.badges.get(r.id).map(k=>' '+medals[k][0]).join('')+': '+vals.map(x=>METRICS[x.metric].label+' '+x.total).join(', ');}
   const rows=[];
   const sides=['A','B'].map(side=>m.roster.filter(r=>r.side===side));
   if(active||m.status==='assigned'){
+   if(active&&winner&&(controller||participant)){
+    text+='\nGruppe '+winner+' ist leer. Bei Bedarf Leermeldung zurücknehmen.';
+    rows.push([button('🏁 Spiel beenden · Gruppe '+winner,`report_preview:${m.id}:${winner}:${m.version}:auto`)]);
+   }
    rows.push([button('Gruppe A','noop'),button('Gruppe B','noop')]);
    for(let i=0;i<Math.max(...sides.map(x=>x.length));i++)rows.push(sides.map(side=>{
     const r=side[i];if(!r)return button('·','noop');
     const allowed=subjects.some(x=>x.id===r.id);
-    return button((selected?.id===r.id?'✓ ':'')+r.name,allowed?`subject:${m.id}:${r.id}`:'noop');
+    return button((values.some(v=>v.subject_id===r.id&&v.metric==='empty_round')?'✅ Leer · ':selected?.id===r.id?'✓ ':'')+r.name,allowed?`subject:${m.id}:${r.id}`:'noop');
    }));
   }
   if(selected){
@@ -139,7 +148,7 @@ export function createBotController(bot,{username}={}){
    for(const k of config.metrics.filter(k=>k!=='empty_round'))rows.push([button(METRICS[k].label+' +1',`metric:${m.id}:${selected.id}:${k}:add`),button('-1',`metric:${m.id}:${selected.id}:${k}:minus`)]);
    if(config.metrics.some(k=>k!=='empty_round'&&!values.some(v=>v.subject_id===selected.id&&v.metric===k)))rows.push([button('0 erfassen',`zeros:${m.id}:${selected.id}`)]);
   }
-  if(scoring&&m.status==='live'&&(m.profile||isLead||String(m.coordinator_id)===String(id)||(String(m.helper_id)===String(id)&&!participant)))rows.push([button('Runde weiter',`metric:${m.id}:${selected?.id||0}:round:add`),...(m.current_round>1?[button('Runde zurück',`metric:${m.id}:${selected?.id||0}:round:minus`)]:[])]);
+  if(!winner&&scoring&&m.status==='live'&&(m.profile||isLead||String(m.coordinator_id)===String(id)||(String(m.helper_id)===String(id)&&!participant)))rows.push([button('Runde weiter',`metric:${m.id}:${selected?.id||0}:round:add`),...(m.current_round>1?[button('Runde zurück',`metric:${m.id}:${selected?.id||0}:round:minus`)]:[])]);
   if(m.profile&&m.status==='finished')rows.push([button(m.recorded_later?'Weitere Runde':'Revanche','day:again:'+m.id),button('Korrigieren','day:correct:'+m.id)]);
   if(m.session_id&&isLead&&!m.profile)rows.push([button('Besetzung als Vorlage',`turbo_repeat:${m.id}`)]);
   if(m.game_id&&['planned','assigned'].includes(m.status)&&isLead)rows.push([button('Gäste für dieses Spiel',`classic_guests:${m.id}`)]);
@@ -150,7 +159,7 @@ export function createBotController(bot,{username}={}){
   if(m.status==='paused'&&controller)actions.push(button('Fortsetzen',`do:resume:${m.id}:${m.version}`));
   if(!['finished','cancelled'].includes(m.status)&&canCancelMatch(a,m))actions.push(button('Spiel abbrechen',`cancel:${m.id}`));
   if(actions.length)rows.push(actions);
-  if(active&&(controller||participant))rows.push([button('Problem melden',`problem:${m.id}`),button('Gewinner melden',`winner:${m.id}`)]);
+  if(active&&(controller||participant))rows.push([button('Problem melden',`problem:${m.id}`),...(winner?[]:[button('Gewinner melden',`winner:${m.id}`)])]);
   if(m.status==='pending'&&isLead)rows.push([button('Ergebnis freigeben',`approve:${m.id}:${m.version}`)],[button('Gewinner korrigieren',`correct:${m.id}`),button('Zurückgeben',`return:${m.id}:${m.version}`)]);
   if(m.status==='finished'&&isLead&&!m.profile)rows.push([button('Ergebnis reparieren',`repair:${m.id}`)]);
   if(canRecoverMatch(a,m))rows.push([button('Spiel wiederherstellen',`recover:${m.id}`)]);
@@ -247,10 +256,14 @@ export function createBotController(bot,{username}={}){
    const x=await getMatch(num(p[1]));return send(chat,'Gewinner auswählen:\n'+title(x),[[button(clipped(sideName(x,'A')),`report_preview:${x.id}:A:${x.version}`)],[button(clipped(sideName(x,'B')),`report_preview:${x.id}:B:${x.version}`)],back(`match:${x.id}`)]);
   }
   if(p[0]==='report_preview'){
-   const x=await getMatch(num(p[1]));requireThat(x.version===num(p[3]),'Spiel wurde inzwischen geändert.');return send(chat,`Gewinner: ${sideName(x,p[2])}\nVerlierer: ${sideName(x,p[2]==='A'?'B':'A')}\n${x.profile?'Direkt für das Team speichern.':'Alle erfassten Werte werden zur Prüfung eingereicht.'} Fehlende Werte bleiben ausdrücklich nicht erfasst.`,[[button(x.profile?'Ergebnis speichern':'Meldung absenden',`report:${x.id}:${p[2]}:${x.version}`)],back(`match:${x.id}`)]);
+   const x=await getMatch(num(p[1]));requireThat(x.version===num(p[3]),'Spiel wurde inzwischen geändert.');const values=await metricValues(x.id),winner=emptySide(x.roster,values);
+   requireThat((!winner&&p[4]!=='auto')||winner===p[2],'Spielstand geändert. Bitte erneut prüfen.');
+   const result=awards({...x,winning_side:p[2],values:valueMap(values),metrics:x.profile&&x.profile!=='simple'?['hits']:[]});
+   return send(chat,`${result.shutout?'⚡ KNECHTUNG · Gruppe '+(p[2]==='A'?'B':'A')+' ohne eigenen Treffer\n':''}🏆 Gewinner: Gruppe ${p[2]} · ${sideName(x,p[2])}\nVerlierer: ${sideName(x,p[2]==='A'?'B':'A')}\n${x.profile?'Direkt für das Team speichern.':'Alle erfassten Werte werden zur Prüfung eingereicht.'} Fehlende Werte bleiben ausdrücklich nicht erfasst.`,[[button(x.profile?(winner?'🏆 Sieg bestätigen':'Ergebnis speichern'):'Meldung absenden',`report:${x.id}:${p[2]}:${x.version}:${scoreStamp(values)}`)],back(`match:${x.id}`)]);
   }
   if(p[0]==='report'){
-   await matchAction(id,num(p[1]),'report',{side:p[2],version:num(p[3])},'callback:'+q.id);const x=await getMatch(num(p[1]));return showMatch(chat,id,x.id);
+   requireThat(/^[a-f0-9]{16}$/.test(p[4]||''),'Bitte Ergebnis erneut prüfen.');
+   await matchAction(id,num(p[1]),'report',{side:p[2],version:num(p[3]),stamp:p[4]},'callback:'+q.id);const x=await getMatch(num(p[1]));return showMatch(chat,id,x.id);
   }
   if(p[0]==='approve'){
    await matchAction(id,num(p[1]),'approve',{version:num(p[2])},'callback:'+q.id);const x=await getMatch(num(p[1]));return showMatch(chat,id,x.id);

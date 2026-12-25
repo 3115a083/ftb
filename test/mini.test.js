@@ -20,7 +20,8 @@ test('App sessions and topics enforce actor, scope, revision and revocation',asy
  const {db,stop}=await database();
  process.env.SITE_URL='https://test.example';process.env.FTB_TOPICS='1';process.env.MINI_APP_NAME='turnier';
  const app=express();app.use(express.json());
- installMini(app,()=>({bot:{verifyMini:async raw=>({id:Number(raw)})},username:'TestBot'}));
+ let clock=Date.now();
+ installMini(app,()=>({bot:{verifyMini:async raw=>({id:Number(raw)})},username:'TestBot'}),()=>clock);
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  try{
  const post=(body,token='',origin=process.env.SITE_URL)=>fetch('http://127.0.0.1:'+server.address().port+'/app/api',{method:'POST',headers:{origin,authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -36,6 +37,10 @@ test('App sessions and topics enforce actor, scope, revision and revocation',asy
  assert.equal((await post({revision,action},token)).status,409);
  assert.equal((await post({revision,action:'refresh',input:'unsafe'},token)).status,409);
  assert.equal((await post({revision,action:'refresh'},token)).status,200);
+ clock+=55*60000;
+ assert.equal((await post({action:'refresh'},token)).status,200);
+ clock+=30*60000;
+ assert.equal((await post({action:'refresh'},token)).status,200);
  const t=await topics(db,{createForumTopic:async()=>({message_thread_id:33}),setMyCommands:async()=>{}},[]);
  await t.ensure(1,'turnier','Pokal',true);
  assert.equal(await t.target(1,33),'turnier');assert.equal(await t.target(2,33),undefined);
