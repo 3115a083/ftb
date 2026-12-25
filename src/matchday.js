@@ -8,20 +8,9 @@ import { parseTurboPlayers, importEntries } from "./imports.js";
 import { assignPath } from "./catalog.js";
 import { getMatch, checkTeams } from "./operations.js";
 export const levels = {
-  simple: "Einfach",
   standard: "Standard",
-  advanced: "Erweitert",
 };
-export const metricsFor = (profile) =>
-  profile === "simple"
-    ? []
-    : [
-        "hits",
-        "received",
-        "distributed",
-        "empty_round",
-        ...(profile === "advanced" ? ["misses"] : []),
-      ];
+export const metricsFor = () => ['hits','received','distributed','empty_round'];
 const hash = (t) => createHash("sha256").update(t).digest("hex");
 export async function today(c = db) {
   const { mode, timezone } = (
@@ -164,7 +153,7 @@ export async function recordGame(c, id, v) {
       requireThat(
         metricsFor(v.profile).includes(metric) &&
           Number.isInteger(amount) &&
-          amount >= (metric === "empty_round" ? 1 : 0) &&
+          amount >= 0 &&
           amount <= 10000,
         "Ungültiger Messwert.",
       );

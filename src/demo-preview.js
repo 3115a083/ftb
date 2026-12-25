@@ -12,7 +12,7 @@ export function demoPreview(mode,timezone){
  for(let i=0;i<8;i++){
   const [a,b]=pairs[i%pairs.length],status=i<5?'finished':i===5?'live':i===6?'assigned':'planned',winning_side=status==='finished'?(i%3===0?'B':'A'):null;
   const roster=[...a.map(n=>({n,side:'A'})),...b.map(n=>({n,side:'B'}))].map(({n,side},r)=>({id:r+1,name:names[n],side,n}));
-  const values=Object.fromEntries(roster.map(r=>[r.id,{hits:(i+r.n)%5+2,misses:(i+r.n)%3+1,received:(i+r.n)%3,distributed:(i+r.n+1)%3,empty_round:4+(i+r.n)%4}]));
+  const values=Object.fromEntries(roster.map(r=>[r.id,{hits:(i+r.n)%5+2,received:(i+r.n)%3,distributed:(i+r.n+1)%3,empty_round:4+(i+r.n)%4}]));
   if(winning_side)for(const r of roster){const row=rows[r.n];row.played++;if(r.side===winning_side)row.wins++;else row.losses++;for(const k of Object.keys(METRICS)){row.metrics[k]=(row.metrics[k]||0)+values[r.id][k];row.measured[k]=(row.measured[k]||0)+1;}}
   matches.push({id:'demo-'+i,is_demo:true,status,winning_side,roster,values,metrics:Object.keys(METRICS),field_name:turbo?null:'Testfeld '+(i%2+1),session_name:turbo?'Beispielspieltag':null,round_label:turbo?null:'Beispielgruppe',played_on:date,current_round:3});
  }

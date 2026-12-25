@@ -19,7 +19,7 @@ const groups = {
   '🔄': ['Revanche','Weitere Runde','Runde weiter','Runde zurück','Spiel wiederherstellen','Wiederherstellen bestätigen','Automatisch einteilen','Feld wechseln','Gruppe ändern','Nächstes Spiel vorschlagen','Besetzung als Vorlage'],
   '📝': ['Korrigieren','Gewinner korrigieren','Sieger korrigieren','Ergebnis reparieren','Daten bearbeiten','Name ändern','Feld umbenennen','Titel','Beschreibung','Spiel nachtragen'],
   '📥': ['Importentwürfe','Mehrere importieren','Personen gesammelt importieren','Teams mit Spielernamen importieren'],
-  '📄': ['PDF','Turnier-PDF','Regelwerk-PDF','Regelwerk','Einfach'],
+  '📄': ['PDF','Turnier-PDF','Regelwerk-PDF','Regelwerk'],
   '📤': ['CSV','Zeitraum / Export'],
   '⚠️': ['Problem melden','Gleichstände','Gleichstände auflösen','Zusatzplätze entscheiden','Andere Spiele abschließen'],
   '🗑️': ['Entfernen','Testdaten löschen','Kein Logo / Logo entfernen','Banner aus'],
@@ -31,7 +31,6 @@ const groups = {
   '🧪': ['Testdaten','Testdaten erstellen'],
   '🧾': ['Änderungsverlauf'],
   '🔔': ['Gruppen & Updates'],
-  '🎯': ['Erweitert'],
   '◀️': ['Vorherige'],
   '➡️': ['Weitere','Weiter'],
   '🔓': ['Offen'],
@@ -46,7 +45,7 @@ export function buttonLabel(text,data=''){
   const metric=data.startsWith('metric:')?data.split(':'):null;
   const symbol=labels.get(label)||
     (label.startsWith('Freigaben (')?'✅':label.startsWith('Laufende Spiele (')?'▶️':label.startsWith('Werte: ')?'📊':label.startsWith('Import #')?'📥':
-      metric?.[4]==='zero'?'0️⃣':metric?.[3]==='hits'?'🎯':metric?.[3]==='misses'?'✖️':metric?.[3]==='empty_round'?'🍺':['received','distributed'].includes(metric?.[3])?'🍺':
+      metric?.[4]==='zero'?'0️⃣':metric?.[3]==='hits'?'🎯':metric?.[3]==='empty_round'?'🍺':['received','distributed'].includes(metric?.[3])?'🍺':
       data.startsWith('match:')?({'Läuft':'▶️','Pausiert':'⏸️','Wartet auf Freigabe':'✅','Abgeschlossen':'🏁','Abgesagt':'❌','Korrektur erforderlich':'⚠️','Offen':'📋','Zugewiesen':'📍'})[label.split(' · ')[0]]:null)||
     (data.startsWith('form:save:')?'✅':null);
   return [...(symbol?symbol+' '+label:label)].slice(0,60).join('');

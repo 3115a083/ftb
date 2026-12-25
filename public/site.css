@@ -123,3 +123,15 @@ table,.numbers,.streak,.form-panel{font-variant-numeric:tabular-nums}
 .shutout{background:rgba(255,172,40,.16);margin:.5rem 0}
 .medal{display:inline-grid;place-items:center;vertical-align:middle;border-radius:50%;width:1.55rem;height:1.55rem;margin-inline-start:.35rem;font-size:.95rem;background:linear-gradient(135deg,#fff3b5,#e6a530);box-shadow:inset 0 0 0 2px #a46a20;cursor:help}
 .medal-info{margin-top:.7rem;font-size:.9rem}
+.player-season{display:grid;gap:1.25rem}
+.player-season>:is(.player-id,form,h3,p,details){margin:0}
+.player-season .player-id{align-items:center;gap:1rem}
+.player-id h3{margin:.35rem 0}
+main .numbers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(.3rem,2vw,1rem)}
+main .numbers>div{min-width:0;padding:clamp(.45rem,2.4vw,1rem)}
+main .numbers span{font-size:clamp(.75rem,3vw,.95rem);overflow-wrap:anywhere}
+.period-picker{margin-block:1rem}
+.period-picker .date-shortcuts a{border:0;padding:.35rem;text-decoration:underline}
+button.medal{min-width:2rem;width:auto;min-height:2rem;height:auto;padding:.22rem;display:inline-flex;justify-content:center;align-items:center;cursor:pointer;color:#271a00}
+.medal-dialog{background:Canvas;color:CanvasText;border:0;border-radius:1rem;padding:1.25rem;max-width:min(21rem,85vw)}
+.medal-dialog::backdrop{background:#0008}

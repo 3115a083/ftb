@@ -27,7 +27,7 @@ export function parseValues(text, profile) {
     nums.forEach((v, j) => {
       if (v === "-") return;
       requireThat(
-        /^\d{1,4}$/.test(v) && (keys[j] !== "empty_round" || Number(v) > 0),
+        /^\d{1,4}$/.test(v),
         "Zahl oder - eingeben.",
       );
       row[keys[j]] = Number(v);
@@ -35,7 +35,8 @@ export function parseValues(text, profile) {
   }
   return values;
 }
-export async function dayMenu({
+export async function dayMenu(options) {
+ const {
   chat,
   id,
   p,
@@ -50,7 +51,7 @@ export async function dayMenu({
   showMatch,
   guestList,
   mini=false,
-}) {
+}=options;
   const now = await today(),
     action = p[1];
   if (action === "invite" || action === "revoke") {
@@ -111,7 +112,7 @@ export async function dayMenu({
   if (action === "history") {
     const days = (
       await db.query(
-        "SELECT played_on,profile,session_id FROM turbo_days ORDER BY played_on DESC LIMIT 20",
+        "SELECT played_on,profile,session_id FROM turbo_days d WHERE EXISTS(SELECT 1 FROM match_ops m WHERE m.session_id=d.session_id AND m.status<>'cancelled') ORDER BY played_on DESC LIMIT 20",
       )
     ).rows;
     return send(chat, "Letzte Spieltage", [
@@ -128,7 +129,7 @@ export async function dayMenu({
   if (action === "detail") {
     const matches = (
       await db.query(
-        "SELECT id,status,winning_side,played_on FROM match_ops WHERE session_id=$1 ORDER BY id DESC LIMIT 40",
+        "SELECT id,status,winning_side,played_on FROM match_ops WHERE session_id=$1 AND status<>'cancelled' ORDER BY id DESC LIMIT 40",
         [Number(p[2])],
       )
     ).rows;
@@ -163,27 +164,12 @@ export async function dayMenu({
   if (action === "live") return choose(now, false);
   async function choose(date, past) {
     requireThat(date <= now && date >= "2000-01-01", "Kein zukünftiges Datum.");
-    const d = await dayInfo(date);
-    const rows = (d ? [d.profile] : Object.keys(levels)).map((level) => [
-      button(
-        levels[level],
-        "day:play:" + date + ":" + level + ":" + (past ? "past" : "live"),
-      ),
-    ]);
-    return send(
-      chat,
-      displayDate(date) +
-        (d
-          ? " · Erfassung für diesen Spieltag"
-          : " · Erfassung für alle Runden wählen") +
-        "\nEinfach · nur Ergebnis\nStandard · Treffer, Strafbiere, Runden\nErweitert · zusätzlich Fehlwürfe und Wurfquote",
-      [...rows, back()],
-    );
+    return dayMenu({...options,p:['day','play',date,'standard',past?'past':'live']});
   }
   const old = action === "again" ? await getMatch(Number(p[2])) : null;
   if (old) requireThat(old.profile, "Kein Teamspiel.");
   const date = old?.played_on || parseDate(p[2]),
-    profile = old?.profile || p[3],
+    profile = "standard",
     past = old ? old.recorded_later || date !== now : p[4] === "past";
   requireThat(Object.hasOwn(levels, profile), "Unbekannte Erfassung.");
   const people = await peopleChoices(),
@@ -256,8 +242,7 @@ export async function dayMenu({
           names(v) +
           "\nPro Zeile: Nummer " +
           keys.map((k) => METRICS[k].label).join(" / ") +
-          "\nMit Leerzeichen trennen. - bedeutet unbekannt. Beispiel: 1 3 0 1 4" +
-          (profile === "advanced" ? " 2" : ""),
+          "\nMit Leerzeichen trennen. - bedeutet unbekannt. Beispiel: 1 3 0 1 4",
         optional: true,
         parse: (t) => parseValues(t, profile),
       });
