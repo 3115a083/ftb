@@ -2,6 +2,7 @@ export const METRICS = Object.freeze({
  received: { label: 'Strafbiere erhalten', direction: 1 },
  distributed: { label: 'Strafbiere verteilt', direction: -1 },
  hits: { label: 'Treffer', direction: -1 },
+ parade: {label:'Glanzparaden',direction:-1},
  empty_round: { label: 'Teamtreffer bis leer', direction: 1 },
 });
 export const LEADS = ['admin', 'lead'];
@@ -12,7 +13,7 @@ export function cleanName(value, max=100) {
  const s=String(value??'').trim(); requireThat(s.length>0 && s.length<=max && !/[\x00-\x1f]/.test(s),'Bitte einen gültigen Namen eingeben.'); return s;
 }
 export function metricList(value) {
- requireThat(Array.isArray(value) && value.length<=4 && new Set(value).size===value.length && value.every(x=>Object.hasOwn(METRICS,x)), 'Ungültige Metriken.'); return value;
+ requireThat(Array.isArray(value) && value.length<=5 && new Set(value).size===value.length && value.every(x=>Object.hasOwn(METRICS,x)), 'Ungültige Metriken.'); return value;
 }
 export function compareStats(a,b,tiebreakers=[]) {
  // Integer cross multiplication avoids rounding 2/3 and 4/6 into different ranks.

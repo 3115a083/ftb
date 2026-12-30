@@ -17,6 +17,7 @@ export function scoreStamp(values){
 import {db} from './db.js';
 import {z} from 'zod';
 const defaults=[
+ ['parade','🧤','Glanzparade','Eine Glanzparade im Spiel','parade'],
  ['triple','🎯','Hattrick','Treffer in aufeinanderfolgenden Wurfrunden','hit_run',3],
  ['sniper','🏹','Scharfschütze','Treffer in aufeinanderfolgenden Wurfrunden','hit_run',5],
  ['solo','🖐️','Die Hand Gottes','Einzige Person mit Treffern im Spiel','solo'],
@@ -51,7 +52,7 @@ export function awards(m,events=[],defs=standard){
    run=last+1===e.round_no?run+1:1;
    last=e.round_no;longest=Math.max(longest,run);
   }
-  const scores={hit_run:longest,distributed:get(r,'distributed'),received:get(r,'received'),hits:get(r,'hits'),
+  const scores={parade:get(r,'parade'),hit_run:longest,distributed:get(r,'distributed'),received:get(r,'received'),hits:get(r,'hits'),
    first:Number(get(r,'empty_round')===1),solo:Number(complete&&scorers.length===1&&scorers[0]===r)};
   for(const d of defs)if(d.enabled&&scores[d.condition]>=d.threshold)badges.get(r.id).push(d.id);
  }
