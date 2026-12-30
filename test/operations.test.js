@@ -203,11 +203,11 @@ test('Telegram wizard creates a round-local guest using names and buttons',async
  const controller=createBotController(bot);const q=data=>({id:key(),data,from:{id:2},message:{chat:{id:2,type:'private'}}});
  const click=async label=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,`Button ${label}`);await controller.onCallback(q(b.callback_data));};
  await controller.onCallback(q('turbo:'+f.session.id+':manual'));await click('Alice');await click('Auswahl übernehmen');
- await click('Bob');await click('Auswahl übernehmen');
  await controller.onMessage({message_id:44,from:{id:2},chat:{id:2,type:'private'},text:'Gast nur jetzt'});
- await click('Überspringen');await click('Überspringen');await click('Alice');
+ await click('Bob');await click('Auswahl übernehmen');
+ await click('Überspringen');await click('0,5 l');await click('Überspringen');await click('Alice');
  assert.match(messages.at(-1).text,/Alice/);assert.match(messages.at(-1).text,/Bob/);await click('Speichern');
- const newest=(await db.query('SELECT id FROM match_ops ORDER BY id DESC LIMIT 1')).rows[0];const m=await getMatch(newest.id);assert.equal(m.status,'planned');assert.equal(m.roster.filter(r=>r.guest_name).length,1);assert.equal(m.roster.find(r=>r.guest_name).guest_name,'Gast nur jetzt');assert.equal(String(m.coordinator_id),'3');
+ const newest=(await db.query('SELECT id FROM match_ops ORDER BY id DESC LIMIT 1')).rows[0];const m=await getMatch(newest.id);assert.equal(m.status,'planned');assert.equal(m.beer_ml,500);assert.equal(m.roster.filter(r=>r.guest_name).length,1);assert.equal(m.roster.find(r=>r.guest_name).guest_name,'Gast nur jetzt');assert.equal(String(m.coordinator_id),'3');
 });
 
 test('mode switches are admin-only, persist and refuse occupied fields',async()=>{
@@ -815,7 +815,7 @@ test('Live game controls have two player columns, targeted nonnegative correctio
  await click('Leer melden');await click('Leer zurücknehmen');assert.ok(!(await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='empty_round'));
  await click('Runde weiter');assert.match(msg.text,/Alice/);assert.equal((await getMatch(id)).current_round,2);
  await click('Spiel abbrechen');assert.equal((await getMatch(id)).status,'live');assert.match(msg.text,/7 Tage/);
- await click('Weiter zum Spiel');assert.equal((await getMatch(id)).status,'live');
+ await click('Zurück zum Spiel');assert.equal((await getMatch(id)).status,'live');
  await click('Spiel abbrechen');await click('Abbruch bestätigen');assert.equal((await getMatch(id)).status,'cancelled');
  assert.ok((await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='received'));
  assert.equal((await turboStats(null)).rows.length,0);
