@@ -10,7 +10,7 @@ import { getMatch, checkTeams } from "./operations.js";
 export const levels = {
   standard: "Standard",
 };
-export const metricsFor = () => ['hits','received','distributed','empty_round'];
+export const metricsFor = () => ['hits','received','distributed','empty_round','parade'];
 const hash = (t) => createHash("sha256").update(t).digest("hex");
 export async function today(c = db) {
   const { mode, timezone } = (
@@ -126,6 +126,10 @@ export async function recordGame(c, id, v) {
       [session, date, v.winner || null, String(id)],
     )
   ).rows[0];
+  if(v.beerMl!=null){
+    requireThat([330,500].includes(v.beerMl),'Ungültige Biergröße.');
+    await c.query('UPDATE match_ops SET beer_ml=$1 WHERE id=$2',[v.beerMl,m.id]);
+  }
   if(v.info)await c.query("UPDATE match_ops SET event_info=$1 WHERE id=$2",[JSON.stringify(v.info),m.id]);
   const roster = [];
   for (const side of ["A", "B"])

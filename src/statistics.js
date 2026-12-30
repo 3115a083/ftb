@@ -48,7 +48,9 @@ export function periodFilter(input = {}, timezone = "Europe/Berlin") {
       : year === "all"
         ? "Gesamter Zeitraum"
         : "Jahr " + year;
-  return { year, day, from, to, start, end, label };
+  const beerMl=String(input.beerMl??'');
+  requireThat(['','330','500'].includes(beerMl),'Ungültige Biergröße.');
+  return { year, day, from, to, start, end, ...(beerMl?{beerMl:Number(beerMl),label:label+' · '+(beerMl==='330'?'0,33 l':'0,5 l')}:{label}) };
 }
 export function sessionFilter(input) {
   if (input == null || input === "gesamt" || input === "") return null;
@@ -56,6 +58,7 @@ export function sessionFilter(input) {
   return Number(input);
 }
 export function matchPeriod(period, sessionId, add) {
+  if(period.beerMl)add(period.beerMl,"m.beer_ml=?");
   if (sessionId) add(sessionId, "m.session_id=?");
   if (period.start) add(period.start, "m.played_on>=?::date");
   if (period.end) add(period.end, "m.played_on<=?::date");
@@ -89,7 +92,7 @@ export async function turboStats(
   });
   const entries = (
     await c.query(
-      `SELECT r.id,r.person_id,r.guest_name,r.side,m.id match_id,m.winning_side,m.played_on::text AS "day",m.recorded_later,m.started_at,m.current_round,d.profile,p.name,p.public_path FROM match_roster r JOIN match_ops m ON m.id=r.match_id LEFT JOIN people p ON p.id=r.person_id LEFT JOIN turbo_days d ON d.session_id=m.session_id WHERE ${where.join(" AND ")} ORDER BY m.played_on,m.started_at,m.id,r.id`,
+      `SELECT r.id,r.person_id,r.guest_name,r.side,m.id match_id,m.beer_ml,m.winning_side,m.played_on::text AS "day",m.recorded_later,m.started_at,m.current_round,d.profile,p.name,p.public_path FROM match_roster r JOIN match_ops m ON m.id=r.match_id LEFT JOIN people p ON p.id=r.person_id LEFT JOIN turbo_days d ON d.session_id=m.session_id WHERE ${where.join(" AND ")} ORDER BY m.played_on,m.started_at,m.id,r.id`,
       args,
     )
   ).rows;
@@ -137,7 +140,7 @@ export async function turboStats(
     }
     if (e.person_id) persons.set(e.person_id, row);
   }
-  if (annual && !period.day && !period.from && !period.to) {
+  if (annual && !period.beerMl && !period.day && !period.from && !period.to) {
     const legacy = await c.query(
       "SELECT p.id,p.name,p.public_path,b.wins,b.losses FROM annual_balances b JOIN people p ON p.id=b.person_id WHERE $1='all' OR b.year::text=$1",
       [period.year],

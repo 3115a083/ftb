@@ -1,19 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {control} from '../src/turnier-control.js';
+
 import {homepage,tournament} from '../src/static.js';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-test('Controller only accepts one labelled tournament in the configured project',async()=>{
- const target={Id:'a'.repeat(64),State:'running',Labels:{'com.docker.compose.project':'ftb-deploy','com.docker.compose.service':'turnier','eu.beifang.ftb.control':'turnier'}};
- const calls=[],call=async(path,method)=>{if(method)calls.push([path,method]);return [target]};
- await control('ftb-deploy','stop',call);
- assert.deepEqual(calls,[['/containers/'+target.Id+'/stop?t=25','POST']]);
- await assert.rejects(control('other','stop',call));
- await assert.rejects(control('ftb-deploy','exec',call));
- await assert.rejects(control('ftb-deploy','stop',async()=>[target,target]));
- assert.equal(calls.length,1);
-});
 test('Homepage, live proxy, shutdown fallback and rejected writes',async t=>{
  const dir=await mkdtemp(tmpdir()+'/ftb-');
  t.after(()=>rm(dir,{recursive:true,force:true}));

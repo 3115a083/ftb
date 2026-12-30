@@ -125,7 +125,7 @@ export async function setup(actorId,action,data,key){return transact(actorId,act
  if(action==='tie_order'){await setTieOrder(data.group,data.ids,c);return {audit:data};}
  throw Error('Unbekannte Aktion.');
 });}
-export async function createTurbo(actorId,{sessionId,sideA,sideB,coordinatorId,playedOn},key){return transact(actorId,'turbo_created',key,async(c,a)=>{lead(a);
+export async function createTurbo(actorId,{sessionId,sideA,sideB,coordinatorId,playedOn,beerMl},key){return transact(actorId,'turbo_created',key,async(c,a)=>{lead(a);
  requireThat(!(await one(c,'SELECT 1 FROM turbo_days WHERE session_id=$1',[sessionId])),'Bitte das Spieltag-Menü verwenden.');const session=await one(c,'SELECT * FROM turbo_sessions WHERE id=$1 AND NOT finished',[sessionId]);requireThat(session,'Aktive Turbo-Sitzung fehlt.');
  requireThat(Array.isArray(sideA)&&Array.isArray(sideB)&&sideA.length&&sideB.length&&sideA.length+sideB.length<=40,'Beide Seiten brauchen Teilnehmer, insgesamt höchstens 40.');
  const personIds=[...sideA,...sideB].filter(x=>x.personId).map(x=>x.personId);requireThat(new Set(personIds).size===personIds.length,'Person doppelt ausgewählt.');
@@ -135,7 +135,8 @@ export async function createTurbo(actorId,{sessionId,sideA,sideB,coordinatorId,p
  const day=playedOn||new Intl.DateTimeFormat('sv-SE',{timeZone:tz}).format(new Date());
  requireThat(/^\d{4}-\d{2}-\d{2}$/.test(day)&&!isNaN(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day,'Ungültiger Spieltag.');
  requireThat(!(await c.query('SELECT 1 FROM annual_balances WHERE year=$1 AND person_id=ANY($2::int[])',[day.slice(0,4),personIds])).rowCount,'Jahresbilanz überschneidet sich.');
- const m=await one(c,'INSERT INTO match_ops(session_id,coordinator_id,played_on) VALUES($1,$2,$3) RETURNING id',[sessionId,coordinatorId||null,day]);
+ requireThat(beerMl==null||[330,500].includes(beerMl),'Ungültige Biergröße.');
+ const m=await one(c,'INSERT INTO match_ops(session_id,coordinator_id,played_on,beer_ml) VALUES($1,$2,$3,$4) RETURNING id',[sessionId,coordinatorId||null,day,beerMl??null]);
  for(const [side,roster] of [['A',sideA],['B',sideB]])for(const p of roster)await c.query('INSERT INTO match_roster(match_id,side,person_id,guest_name) VALUES($1,$2,$3,$4)',[m.id,side,p.personId||null,p.personId?null:cleanName(p.guestName)]);
  return {id:m.id,audit:{sessionId,matchId:m.id}};
 });}
