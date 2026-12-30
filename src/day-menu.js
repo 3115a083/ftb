@@ -20,7 +20,7 @@ export function parseValues(text, profile) {
   for (const line of text.trim().split(/\n/)) {
     const [i, ...nums] = line.trim().split(/\s+/);
     requireThat(
-      /^[1-9]\d?$/.test(i) && nums.length === keys.length && !values[i - 1],
+      /^[1-9]\d?$/.test(i) && [keys.length,keys.length-1].includes(nums.length) && !values[i - 1],
       "Eine Zeile pro Person, Nummer und Werte durch Leerzeichen trennen.",
     );
     const row = (values[i - 1] = {});
@@ -201,29 +201,14 @@ export async function dayMenu(options) {
   const fields = old
     ? []
     : [
-        ...(mini?[{
-          key: "players", label: "Zufällig aufteilen oder für manuelle Auswahl überspringen", type: "multi", optional: true, choices: people,
-        }]:[]),
-        {
-          key: "sideA",
-          label: "Seite A",
-          type: "multi",
-          optional: true,
-          choices: people,
-        },
-        {
-          key: "sideB",
-          label: "Seite B",
-          type: "multi",
-          optional: true,
-          choices: (v) => people.filter((x) => !v.sideA?.includes(x.value)),
-        },
-        ...["A", "B"].map((s) => ({
-          key: "guest" + s,
-          label: "Gäste " + s + " · Namen mit Komma trennen",
-          optional: true,
-        })),
+        ...["A","B"].flatMap(side=>[
+          {key:"side"+side,label:"Team "+side,type:"multi",optional:true,
+           choices:v=>people.filter(x=>side==="A"||!v.sideA?.includes(x.value))},
+          {key:"guest"+side,label:"Gastspieler für Team "+side+" · Namen mit Komma trennen",optional:true}
+        ])
       ];
+  fields.push({key:"beerMl",label:"Biergröße für dieses Spiel",optional:past,
+    choices:[{label:"0,33 l",value:330},{label:"0,5 l",value:500}]});
   if (past) {
     fields.push({
       key: "winner",
@@ -242,7 +227,7 @@ export async function dayMenu(options) {
           names(v) +
           "\nPro Zeile: Nummer " +
           keys.map((k) => METRICS[k].label).join(" / ") +
-          "\nMit Leerzeichen trennen. - bedeutet unbekannt. Beispiel: 1 3 0 1 4",
+          "\nMit Leerzeichen trennen. - bedeutet unbekannt. Beispiel: 1 3 0 1 4 2",
         optional: true,
         parse: (t) => parseValues(t, profile),
       });
@@ -257,6 +242,7 @@ export async function dayMenu(options) {
       ["A", "B"]
         .map((s) => s + ": " + group(v, s).map(personName).join(", "))
         .join("\n") +
+      "\nBiergröße: " + (v.beerMl===330?"0,33 l":v.beerMl===500?"0,5 l":"unbekannt") +
       (past ? "\nSieger: " + v.winner : "") +
       Object.entries(v.values || {})
         .map(
@@ -275,6 +261,7 @@ export async function dayMenu(options) {
         {
           date,
           profile,
+          beerMl:v.beerMl,
           winner: v.winner,
           a: group(v, "A"),
           b: group(v, "B"),

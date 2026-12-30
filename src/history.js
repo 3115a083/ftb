@@ -11,11 +11,12 @@ const person = z.number().int().positive().max(2147483647);
 const team = z.array(person).min(1).max(20);
 const count = z.number().int().min(0).max(10000).optional();
 const measurement = z.strictObject({
-  person, hits: count, received: count, distributed: count,
+  person, parade: count, hits: count, received: count, distributed: count,
   empty_round: z.number().int().min(0).max(10000).optional(),
 });
 const game = z.strictObject({
   date: z.iso.date(),
+  beerMl: z.union([z.literal(330),z.literal(500)]).optional(),
   profile: z.literal("standard").optional(),
   measurements: z.array(measurement).max(40).optional(),
   a: team,
@@ -108,7 +109,7 @@ async function inspect(c, data) {
     const profile = day?.profile || profiles.get(date) || g.profile || "standard";
     requireThat(!g.profile || g.profile === profile, "Erfassung am selben Spieltag muss übereinstimmen.");
     profiles.set(date, profile);
-    lines[lines.length-1] += " · " + levels[profile];
+    lines[lines.length-1] += " · " + levels[profile]+(g.beerMl===330?" · 0,33 l":g.beerMl===500?" · 0,5 l":"");
     const values = {}, roster = [...g.a, ...g.b];
     for (const {person, ...metrics} of g.measurements || []) {
       const index = roster.indexOf(person), keys = Object.keys(metrics);

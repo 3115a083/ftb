@@ -46,7 +46,7 @@ const retryableDatabaseError=e=>/^(08|40|53|57P|55P03|ECONN|ETIMEDOUT)/.test(e.c
 const privateMessage=m=>m?.chat?.type==='private'&&m.from?.id;
 const groupChat=chat=>String(chat).startsWith('-');
 import {emptySide,scoreStamp,awards,valueMap,catalog} from './awards.js';
-const groupAction=data=>/^(?:home|abort|noop|overview|annual|list:(?:mine|active|pending|planned|finished|cancelled|all):\d+|match:\d+|subject:\d+:\d+|zeros:\d+:\d+|metric:.*|winner:\d+|report(?:_preview)?:.*|approve:.*|do:(?:start|pause|resume):.*|problem:\d+|fields|(?:field|field_confirm|field_do|suggest|assign|move|pickhelper|helper|assign_check|assign_do|move_do|more|lock|coordinator|cancel|recover|correct|return|classic_guests):.*|form:.*|day:(?:live|past|history|detail:\d+|play:.*|again:\d+|correct:\d+))$/.test(data);
+const groupAction=data=>/^(?:home|abort|noop|overview|annual|list:(?:mine|active|pending|planned|finished|cancelled|all):\d+|match:\d+|subject:\d+:\d+|metric:.*|winner:\d+|report(?:_preview)?:.*|approve:.*|do:(?:start|pause|resume):.*|problem:\d+|fields|(?:field|field_confirm|field_do|suggest|assign|move|pickhelper|helper|assign_check|assign_do|move_do|more|lock|coordinator|cancel|recover|correct|return|classic_guests):.*|form:.*|day:(?:live|past|history|detail:\d+|play:.*|again:\d+|correct:\d+))$/.test(data);
 const draftKey=(id,chat=id)=>groupChat(chat)?String(chat)+':'+id:String(id);
 
 // All callbacks and form submissions re-check authorization against the database.
@@ -115,7 +115,7 @@ export function createBotController(bot,{username}={}){
   const a=await actor(id);requireThat(a,'Keine Berechtigung.');const m=await getMatch(matchId),isLead=LEADS.includes(a.role),controller=!!m.profile||isLead||String(m.helper_id)===String(id),participant=m.session_id&&m.roster.some(r=>r.person_id&&r.person_id===a.person_id);
   const values=await metricValues(m.id),config=(await db.query(m.session_id?'SELECT metrics FROM turbo_sessions WHERE id=$1':'SELECT metrics FROM event_control WHERE id=$1',[m.session_id||1])).rows[0];
   const winner=emptySide(m.roster,values);
-  const defs=m.status==="finished"||m.status==="pending"?await catalog():undefined;
+  const defs=await catalog();
   const result=awards({...m,values:valueMap(values),metrics:config.metrics},
    m.status==='finished'&&config.metrics.includes('hits')?(await db.query("SELECT subject_id,metric,amount,round_no FROM metric_events WHERE match_id=$1 AND undone_by IS NULL ORDER BY id",[m.id])).rows:[],defs);
   if(!messageId||bot.mini&&!subjectId)await pins.reconcile(m.id).catch(()=>{});
@@ -124,6 +124,7 @@ export function createBotController(bot,{username}={}){
   const selected=subjects.find(x=>x.id===Number(subjectId));
   const active=['live','paused','correction'].includes(m.status);
   let text=`${m.profile?displayDate(m.played_on)+' · '+levels[m.profile]:(m.field_name||'Kein Feld')} · ${LABELS[m.status]}\n${title(m)}\nRunde ${m.current_round}`;
+  if(m.beer_ml)text+=' · '+(m.beer_ml===330?'0,33 l':'0,5 l');
   if(!m.profile)text+='\nBetreuung: '+(m.helper_name||'Noch nicht zugewiesen');
   if(m.winning_side&&m.status!=='cancelled')text+='\nSieger: '+sideName(m,m.winning_side);
   if(result.shutout&&['pending','finished'].includes(m.status))text+='\n'+result.event.icon+' '+result.event.name.toUpperCase()+' · Gruppe '+(m.winning_side==='A'?'B':'A')+' ohne eigenen Treffer';
@@ -142,14 +143,20 @@ export function createBotController(bot,{username}={}){
    for(let i=0;i<Math.max(...sides.map(x=>x.length));i++)rows.push(sides.map(side=>{
     const r=side[i];if(!r)return button('·','noop');
     const allowed=subjects.some(x=>x.id===r.id);
-    return button((values.some(v=>v.subject_id===r.id&&v.metric==='empty_round')?'✅ Leer · ':selected?.id===r.id?'✓ ':'')+r.name,allowed?`subject:${m.id}:${r.id}`:'noop');
+    const icons=result.badges.get(r.id).map(k=>defs.find(d=>d.id===k)).filter(d=>d.condition==='parade').map(d=>d.icon).join('');
+    return button(icons+(values.some(v=>v.subject_id===r.id&&v.metric==='empty_round')?'✅ Leer · ':selected?.id===r.id?'✓ ':'')+r.name,allowed?`subject:${m.id}:${r.id}`:'noop');
    }));
   }
   if(selected){
    const empty=config.metrics.includes('empty_round'),marked=values.some(v=>v.subject_id===selected.id&&v.metric==='empty_round');
    rows.push([button('👤 '+selected.name,'noop'),...(empty?[button(marked?'Leer zurücknehmen':'Leer melden',`metric:${m.id}:${selected.id}:empty_round:${marked?'clear':'add'}`)]:[])]);
-   for(const k of config.metrics.filter(k=>k!=='empty_round'))rows.push([button(METRICS[k].label+' +1',`metric:${m.id}:${selected.id}:${k}:add`),button('-1',`metric:${m.id}:${selected.id}:${k}:minus`)]);
-   if(config.metrics.some(k=>k!=='empty_round'&&!values.some(v=>v.subject_id===selected.id&&v.metric===k)))rows.push([button('0 erfassen',`zeros:${m.id}:${selected.id}`)]);
+   for(const k of config.metrics.filter(k=>k!=='empty_round'&&k!=='parade')){
+    rows.push([button(METRICS[k].label+' +1',`metric:${m.id}:${selected.id}:${k}:add`),button('-1',`metric:${m.id}:${selected.id}:${k}:minus`)]);
+    if(k==='distributed'&&config.metrics.includes('parade')){
+     const count=values.find(v=>v.subject_id===selected.id&&v.metric==='parade')?.total||0;
+     rows.push([button('🧤 Glanzparade'+(count?' · '+count:''),`metric:${m.id}:${selected.id}:parade:add`),...(count?[button('↩️ Rückgängig',`metric:${m.id}:${selected.id}:parade:minus`)]:[])]);
+    }
+   }
   }
   if(!winner&&scoring&&m.status==='live'&&(m.profile||isLead||String(m.coordinator_id)===String(id)||(String(m.helper_id)===String(id)&&!participant)))rows.push([button('Runde weiter',`metric:${m.id}:${selected?.id||0}:round:add`),...(m.current_round>1?[button('Runde zurück',`metric:${m.id}:${selected?.id||0}:round:minus`)]:[])]);
   if(m.profile&&m.status==='finished')rows.push([button(m.recorded_later?'Weitere Runde':'Revanche','day:again:'+m.id),button('Korrigieren','day:correct:'+m.id)]);
@@ -174,7 +181,7 @@ export function createBotController(bot,{username}={}){
  async function overview(chat,id){requireThat(await actor(id),'Keine Berechtigung.');const config=await siteConfig();if(config.mode==='turbo')return send(chat,'Du kannst fortlaufende Spiele ohne Finalspiel erfassen. Neue Begegnungen können jederzeit in einer offenen Sitzung zusammengestellt werden.',[[button(config.turbo_ranking?'Jahresrangliste':'📊 Jahresstatistik','annual'),button('Sitzungen','sessions')],[button('Spielplan','list:all:0')],back()]);const tables=await standings();return send(chat,tables.map(g=>`Gruppe ${g.group}\n${g.teams.map(t=>`${t.disqualified?'DQ':t.place+'.'} ${t.name}: ${t.wins} Siege, ${t.losses} Niederlagen${t.tie_unresolved?' · Gleichstand':''}`).join('\n')}`).join('\n\n')||'Noch keine Gruppen.',[[button('Spielplan','list:all:0'),button('Turbo-Statistik','sessions')],back()]);}
  async function page(chat,id){lead(await actor(id));return send(chat,'Website gestalten',[[button('Ersteinrichtung','p:onboarding')],[button('Titel','p:title'),button('Beschreibung','p:description')],[button('Farben','p:branding'),button('Seitenlogo','p:logo')],[button('Laufbanner setzen','p:ticker'),button('Banner aus','p:banner_off')],[button('Regelwerk','p:rules'),button('Regelwerk-PDF','export:rules:0')],[button('Sponsoren','sponsors')],back('manage')]);}
  async function fields(chat,id){lead(await actor(id));const rows=(await db.query('SELECT * FROM fields ORDER BY id')).rows;return send(chat,'Spielfelder', [...rows.map(x=>[button(`${x.name} · ${x.closed?'geschlossen':'geöffnet'}`,`field:${x.id}`)]),[button('Feld hinzufügen','field_add')],back()]);}
- async function manage(chat,id){const a=await actor(id);lead(a);const config=await siteConfig();return send(chat,'Zugänge & Einstellungen',[[button('Website gestalten','page'),button(config.mode==='turbo'?'Sitzungen':'Turnier','tournament')],...(config.mode==='turbo'&&a.role==='admin'?[...(process.env.CONTROL_SECRET?[[button('Turnier & Homepage','hosting')]]:[]),[button('Importentwürfe','imports')],[button('Regelwerk-Entwurf','content:view')]]:[]),...(a.role==='admin'?[[button('Instanz & Website-Zugang','webconfig')],[button('Systemstatus','system')]]:[]),[button('Beitrittsanfragen','admissions'),button('Personen & Rollen','staff')],[button('Teilnehmer & Teams','participants'),button('Spielfelder','fields')],[button('Gruppen & Updates','groupsettings')],[button('Veranstaltungspasswort','password')],[button('Änderungsverlauf','audit:0'),button('Testdaten','demo')],back()]);}
+ async function manage(chat,id){const a=await actor(id);lead(a);const config=await siteConfig();return send(chat,'Zugänge & Einstellungen',[[button('Website gestalten','page'),button(config.mode==='turbo'?'Sitzungen':'Turnier','tournament')],...(config.mode==='turbo'&&a.role==='admin'?[...(process.env.FTB_PAGE_UPLOAD==='1'?[[button('Homepage','hosting')]]:[]),[button('Importentwürfe','imports')],[button('Regelwerk-Entwurf','content:view')]]:[]),...(a.role==='admin'?[[button('Instanz & Website-Zugang','webconfig')],[button('Systemstatus','system')]]:[]),[button('Beitrittsanfragen','admissions'),button('Personen & Rollen','staff')],[button('Teilnehmer & Teams','participants'),button('Spielfelder','fields')],[button('Gruppen & Updates','groupsettings')],[button('Veranstaltungspasswort','password')],[button('Änderungsverlauf','audit:0'),button('Testdaten','demo')],back()]);}
  async function tournament(chat,id){lead(await actor(id));if((await siteConfig()).mode==='turbo')return callback({id:'turbo-menu',from:{id},message:{chat:{id:chat,type:'private'}},data:'sessions'});return send(chat,'Turnier verwalten',[[button('Teams','teams'),button('Gruppen & Spielplan','groups')],[button('K.-o.-Phase','knockout'),button('Finalmodus','p:final_mode')],[button('Wertung & Metriken','classic_metrics')],[button('Turnier-PDF','export:tournament:0')],back('manage')]);}
  const finish=async(chat,id,text='Gespeichert.')=>{await pins.refresh([]).catch(()=>{});return send(chat,text,[back()]);};
  const simple=(chat,id,title,fields,submit,extra={})=>ask(chat,id,{title,fields,role:'lead',submit:async(v,k)=>{await submit(v,k);return extra.completion?undefined:finish(chat,id);},...extra});
@@ -248,10 +255,6 @@ export function createBotController(bot,{username}={}){
   if(p[0]==='manage')return manage(chat,id);
   if(p[0]==='webconfig'||p[0]==='wc'||p[0]==='webusers'||p[0]==='webuser')return websiteSettings(chat,id,p,a);
   if(p[0]==='tournament')return tournament(chat,id);
-  if(p[0]==='zeros'){
-   const mid=num(p[1]),sid=num(p[2]),x=await getMatch(mid),cfg=(await db.query(x.session_id?'SELECT metrics FROM turbo_sessions WHERE id=$1':'SELECT metrics FROM event_control WHERE id=$1',[x.session_id||1])).rows[0],values=await metricValues(mid);
-   return send(chat,'Welcher Wert wurde tatsächlich mit 0 erfasst?', [...cfg.metrics.filter(k=>k!=='empty_round'&&!values.some(v=>v.subject_id===sid&&v.metric===k)).map(k=>[button(METRICS[k].label+' = 0',`metric:${mid}:${sid}:${k}:zero`)]),[button('Zurück',`subject:${mid}:${sid}`)]]);
-  }
   if(p[0]==='metric'){
    try{await metricAction(id,num(p[1]),num(p[2]),p[3],p[4],'callback:'+q.id);}
    catch(e){if(retryableDatabaseError(e))throw e;await bot.answerCallbackQuery(q.id,{text:e.code||e.response||e instanceof TypeError?'Aktion fehlgeschlagen.':String(e.message).slice(0,180)}).catch(()=>{});return;}
@@ -344,12 +347,14 @@ export function createBotController(bot,{username}={}){
    return simple(chat,id,'Begegnung zusammenstellen',[
     ...(shuffle?[{key:'players',label:'Welche Personen spielen mit? Nur diese werden gemischt.',type:'multi',optional:true,choices:people}]:[
     {key:'sideA',label:'Seite A: Personen auswählen',type:'multi',optional:true,choices:people},
-    {key:'sideB',label:'Seite B: Personen auswählen',type:'multi',optional:true,choices:v=>people.filter(x=>!(v.sideA||[]).includes(x.value))}]),
+    ]),
     {key:'guestA',label:'Jetzt Gäste für Seite A: Namen durch Komma trennen.',optional:true,max:500},
+    ...(shuffle?[]:[{key:'sideB',label:'Seite B: Personen auswählen',type:'multi',optional:true,choices:v=>people.filter(x=>!(v.sideA||[]).includes(x.value))}]),
     {key:'guestB',label:'Gäste für Seite B: Namen durch Komma trennen.',optional:true,max:500},
+    {key:'beerMl',label:'Biergröße',choices:[{label:'0,33 l',value:330},{label:'0,5 l',value:500}]},
     {key:'playedOn',label:'Spieltag DD.MM.YY, überspringen für heute',optional:true,parse:parseDate},
     {key:'coordinatorId',label:'Gemeinsame Runden zählt',choices:async v=>[{label:'Turnierleitung / neutrale Betreuung',value:null},...(await db.query("SELECT s.*,p.name person_name FROM staff s JOIN people p ON p.id=s.person_id WHERE s.person_id=ANY($1::int[]) AND s.role<>'revoked'",[ [...(v.sideA||[]),...(v.sideB||[]) ]])).rows.map(u=>({label:u.person_name,value:u.telegram_id}))]},
-   ],async(v,k)=>{const row=await createTurbo(id,{sessionId,playedOn:v.playedOn,sideA:[...(v.sideA||[]).map(personId=>({personId})),...guestList(v.guestA).map(guestName=>({guestName}))],sideB:[...(v.sideB||[]).map(personId=>({personId})),...guestList(v.guestB).map(guestName=>({guestName}))],coordinatorId:v.coordinatorId},k);await showMatch(chat,id,row.id);},{initial,summary:async v=>`Seite A: ${[...(v.sideA||[]).map(id=>people.find(p=>p.value===id)?.label),...guestList(v.guestA).map(n=>n+' (Gast)')].join(', ')||'Leer'}\nSeite B: ${[...(v.sideB||[]).map(id=>people.find(p=>p.value===id)?.label),...guestList(v.guestB).map(n=>n+' (Gast)')].join(', ')||'Leer'}\nSpieltag: ${v.playedOn?displayDate(v.playedOn):'Heute'}\nRunden zählt: ${v.coordinatorId?(await actor(v.coordinatorId))?.person_name:'Turnierleitung / neutrale Betreuung'}`});
+   ],async(v,k)=>{const row=await createTurbo(id,{sessionId,beerMl:v.beerMl,playedOn:v.playedOn,sideA:[...(v.sideA||[]).map(personId=>({personId})),...guestList(v.guestA).map(guestName=>({guestName}))],sideB:[...(v.sideB||[]).map(personId=>({personId})),...guestList(v.guestB).map(guestName=>({guestName}))],coordinatorId:v.coordinatorId},k);await showMatch(chat,id,row.id);},{initial,summary:async v=>`Seite A: ${[...(v.sideA||[]).map(id=>people.find(p=>p.value===id)?.label),...guestList(v.guestA).map(n=>n+' (Gast)')].join(', ')||'Leer'}\nSeite B: ${[...(v.sideB||[]).map(id=>people.find(p=>p.value===id)?.label),...guestList(v.guestB).map(n=>n+' (Gast)')].join(', ')||'Leer'}\nBiergröße: ${v.beerMl===330?'0,33 l':'0,5 l'}\nSpieltag: ${v.playedOn?displayDate(v.playedOn):'Heute'}\nRunden zählt: ${v.coordinatorId?(await actor(v.coordinatorId))?.person_name:'Turnierleitung / neutrale Betreuung'}`});
   }
   if(p[0]==='session_config'||p[0]==='classic_metrics'){
    lead(a);const turbo=p[0]==='session_config',current=(await db.query(turbo?'SELECT * FROM turbo_sessions WHERE id=$1':'SELECT * FROM event_control WHERE id=$1',[turbo?num(p[1]):1])).rows[0];

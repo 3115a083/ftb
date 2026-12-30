@@ -23,14 +23,14 @@ export function dialogs({bot,drafts,draftFor,draftKey,groupChat,button,back,num,
   const f={...spec,step:0,values:{...(spec.initial||{})},nonce:randomBytes(5).toString('hex'),expires:Date.now()+900000};if(!bot.mini&&!groupChat(chat)&&spec.resumeRoute){
    f.saveKey=saved?.saveKey||'draft:'+randomBytes(16).toString('hex');
    f.epoch=a.auth_epoch;f.roleAtStart=a.role;
-   if(saved){f.step=saved.step;f.values=saved.values;f.page=saved.page;}
+   if(saved){f.step=spec.resumeRoute?.startsWith('day:play:')&&!saved.volumeFlow?0:saved.step;f.values=saved.values;f.page=saved.page;}
   }
   drafts.set(draftKey(id,chat),f);return prompt(chat,id);
  }
  async function prompt(chat,id){
   const f=draftFor(id,chat);requireThat(f,'Dialog abgelaufen. Bitte neu öffnen.');
   if(f.saveKey){
-   const snapshot={v:1,step:f.step,page:f.page,values:f.values,nonce:f.nonce,saveKey:f.saveKey};
+   const snapshot={v:1,volumeFlow:true,step:f.step,page:f.page,values:f.values,nonce:f.nonce,saveKey:f.saveKey};
    const result=await db.query(`INSERT INTO bot_drafts(actor_id,role,epoch,route,snapshot,expires_at)
     SELECT telegram_id,role,auth_epoch,$4,$5,$6 FROM staff WHERE telegram_id=$1 AND role=$2 AND auth_epoch=$3
     ON CONFLICT(actor_id) DO UPDATE SET role=excluded.role,epoch=excluded.epoch,route=excluded.route,snapshot=excluded.snapshot,expires_at=excluded.expires_at`,
@@ -42,7 +42,7 @@ export function dialogs({bot,drafts,draftFor,draftKey,groupChat,button,back,num,
   if(f.step>=f.fields.length){
    const swap=f.values.sideA&&f.values.sideB&&!f.values.values&&!f.values.winner?[[button('⇄ Seiten tauschen',`form:swap:${f.nonce}`)]]:[];
    const lines=await Promise.all(f.fields.filter(x=>!x.secret).map(async x=>{const choices=typeof x.choices==='function'?await x.choices(f.values):x.choices;const label=v=>choices?.find(c=>c.value===v)?.label??v;const value=f.values[x.key];return x.label+': '+(value==null||value===''?'Nicht angegeben':x.type==='photo'?'Bild hochgeladen':x.type==='rules'?`${value.parts.length} Textteile`:Array.isArray(value)?value.map(label).join(', '):label(value));}));
-   return send(chat,`${owner}${f.title}\n\n${f.summary?await f.summary(f.values):lines.join('\n')}\n\nNoch nicht gespeichert.`,[...swap,[button(f.saveLabel||'Speichern',`form:save:${f.nonce}`)],[...(f.fields.length?[button('Zurück',`form:back:${f.nonce}`)]:[]),button('Verwerfen',`form:cancel:${f.nonce}`)]]);
+   return send(chat,`${owner}${f.title}\n\n${f.summary?await f.summary(f.values):lines.join('\n')}\n\nNoch nicht gespeichert.`,[...swap,[button(f.saveLabel||'Speichern',`form:save:${f.nonce}`)],[...(f.fields.length?[button('Zurück',`form:back:${f.nonce}`)]:[]),button(f.saveLabel==='Abbruch bestätigen'?'↩️ Weiter zum Spiel':'Verwerfen',`form:cancel:${f.nonce}`)]]);
   }
   const field=f.fields[f.step],choices=typeof field.choices==='function'?await field.choices(f.values):field.choices;
   const helpText=field.help||({metrics:'Wähle, welche Werte während des Spiels gezählt werden können. Fehlende Werte bleiben unbekannt und werden nicht als null gewertet.',tiebreakers:'Diese Werte entscheiden bei gleicher Siegquote in deiner Auswahlreihenfolge. Nur aktivierte Metriken stehen zur Wahl.',minGames:'Erst ab dieser Anzahl freigegebener Spiele im gewählten Zeitraum erscheint eine Person gewertet in der Rangliste.',coordinatorId:'Diese Person zählt gemeinsame Runden und Gastwerte. Andere Beteiligte melden ihre eigenen Werte. Die Leitung gibt das Ergebnis frei.',playedOn:'Der Spieltag bestimmt Jahr und Zeitraum der Statistik. Leer bedeutet heute in der Veranstaltungszeitzone.',guestA:'Gäste gehören nur zu dieser Begegnung und erhalten keine dauerhaften Profile. Ihre Werte werden gemeinsam ausgewiesen.',guestB:'Gäste gehören nur zu dieser Begegnung und erhalten keine dauerhaften Profile. Ihre Werte werden gemeinsam ausgewiesen.',methods:'Kombiniere beliebige Anmeldearten. Ohne Auswahl bleibt die Website öffentlich. Website-Konten verleihen keine Bot-Verwaltungsrechte.'})[field.key];
@@ -83,7 +83,7 @@ export function dialogs({bot,drafts,draftFor,draftKey,groupChat,button,back,num,
    requireThat(png||jpeg,'Datei ist kein PNG- oder JPEG-Bild.');if(message.document)requireThat(photo.mime_type===(png?'image/png':'image/jpeg'),'Dateityp und Bildinhalt passen nicht zusammen.');value='data:image/'+(png?'png':'jpeg')+';base64,'+data.toString('base64');
   }else if(field.type==='rules'){
    requireThat(message.text,'Bitte Text senden.');const current=f.values[field.key]||{parts:[],html:[]};
-   requireThat(current.parts.join('\n\n').length+value.length<=60000,'Regelwerk ist zu lang.');current.parts.push(value);current.html.push(telegramToHtml(value,message.entities));f.values[field.key]=current;return send(chat,`Regelteil ${current.parts.length} übernommen. Weitere Nachricht senden oder übernehmen.`,[[button('Regelwerk übernehmen',`form:next:${f.nonce}`)],[button('Verwerfen',`form:cancel:${f.nonce}`)]]);
+   requireThat(current.parts.join('\n\n').length+value.length<=60000,'Regelwerk ist zu lang.');current.parts.push(value);current.html.push(telegramToHtml(value,message.entities));f.values[field.key]=current;return send(chat,`Regelteil ${current.parts.length} übernommen. Weitere Nachricht senden oder übernehmen.`,[[button('Regelwerk übernehmen',`form:next:${f.nonce}`)],[button(f.saveLabel==='Abbruch bestätigen'?'↩️ Weiter zum Spiel':'Verwerfen',`form:cancel:${f.nonce}`)]]);
   }else {requireThat(!field.choices,'Bitte einen Button auswählen.');if(field.parse)value=field.parse(value);else if(!field.optional)value=cleanName(value,field.max||500);else requireThat(value.length<=(field.max||500),'Eingabe zu lang.');}
   f.values[field.key]=value;f.step++;f.page=0;f.expires=Date.now()+900000;return prompt(chat,id);
  }

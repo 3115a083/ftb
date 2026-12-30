@@ -140,7 +140,7 @@ export function createMcpApp(
       .string()
       .regex(/^(all|20\d\d|21\d\d|2200)$/)
       .optional();
-    const filters = {year,day:z.iso.date().optional(),from:z.iso.date().optional(),to:z.iso.date().optional(),s:z.number().int().positive().optional()};
+    const filters = {year,beerMl:z.union([z.literal(330),z.literal(500)]).optional(),day:z.iso.date().optional(),from:z.iso.date().optional(),to:z.iso.date().optional(),s:z.number().int().positive().optional()};
     const label = (p) => (pseudo ? "Spieler " + p.id : p.name);
     if (permissions.includes("stats:read")) {
       register(

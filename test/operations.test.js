@@ -392,11 +392,11 @@ test('round wizard shuffles only selected people, then guests, and keeps expanda
  const f=await fixture(),excluded=await setup(1,'person_add',{name:'Nicht dabei'},key()),messages=[];
  const controller=createBotController({sendMessage:async(chat,text,options)=>{messages.push({text,options});return{};},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}}),q=data=>({id:key(),data,from:{id:2},message:{chat:{id:2,type:'private'}}});
  const click=async label=>{const b=messages.at(-1).options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,'Missing '+label);await controller.onCallback(q(b.callback_data));};
- await controller.onCallback(q('turbo:'+f.session.id+':manual'));await click('Alice');await click('Auswahl übernehmen');await click('Bob');await click('Auswahl übernehmen');await click('Zurück');await click('Zurück');await click('Bob');await click('Auswahl übernehmen');assert.deepEqual(controller.drafts.get('2').values.sideB,[]);await controller.onCallback(q('abort'));
+ await controller.onCallback(q('turbo:'+f.session.id+':manual'));await click('Alice');await click('Auswahl übernehmen');await click('Überspringen');await click('Bob');await click('Auswahl übernehmen');await click('Zurück');await click('Zurück');await click('Zurück');await click('Bob');await click('Auswahl übernehmen');assert.deepEqual(controller.drafts.get('2').values.sideB,[]);await controller.onCallback(q('abort'));
  await controller.onCallback(q('round_method:'+f.session.id));await click('🎲 Ausgewählte Personen mischen');const draft=controller.drafts.get('2');assert.equal(draft.fields[0].key,'players');
  await click('Alice');assert.ok(messages.at(-1).options.reply_markup.inline_keyboard.flat().some(b=>b.text==='✅ Alice'));await click('Bob');await click('Auswahl übernehmen');assert.equal(draft.fields[draft.step].key,'guestA');await click('Zurück');await click('Überspringen');assert.deepEqual(draft.values.sideA,[]);assert.deepEqual(draft.values.sideB,[]);await click('Zurück');await click('Alice');await click('Bob');await click('Auswahl übernehmen');
  await click('? Erklärung');assert.match(messages.at(-1).text,/keine dauerhaften Profile/);assert.equal(draft.fields[draft.step].key,'guestA');await click('? Erklärung schließen');
- await controller.onMessage({message_id:999,from:{id:2},chat:{id:2,type:'private'},text:'Besuch'});await click('Überspringen');
+ await controller.onMessage({message_id:999,from:{id:2},chat:{id:2,type:'private'},text:'Besuch'});await click('Überspringen');await click('0,5 l');
  await controller.onMessage({message_id:1000,from:{id:2},chat:{id:2,type:'private'},text:'27.10.26'});await click('Turnierleitung / neutrale Betreuung');assert.match(messages.at(-1).text,/Seite A:/);assert.match(messages.at(-1).text,/Seite B:/);assert.match(messages.at(-1).text,/27.10.26/);await click('Speichern');
  const game=(await db.query('SELECT id,played_on FROM match_ops ORDER BY id DESC LIMIT 1')).rows[0],roster=(await getMatch(game.id)).roster;assert.equal((await import('../src/dates.js')).dateIso(game.played_on),'2026-10-27');assert.ok(!roster.some(r=>r.person_id===excluded.id));assert.equal(roster.filter(r=>r.person_id).length,2);assert.equal(roster.filter(r=>r.guest_name==='Besuch').length,1);
 });
@@ -537,9 +537,14 @@ test('Team bot completes the day wizard, advances rounds and saves without a sec
  const from={id:3},chat={id:3,type:'private'};
  const click=async label=>{const b=msg.options.reply_markup.inline_keyboard.flat().find(x=>matchesLabel(x.text,label));assert.ok(b,label+' fehlte: '+msg.text);await ctl.onCallback({id:key(),from,message:{chat,message_id:seq},data:b.callback_data});};
  await ctl.home(3,3);
- for(const label of ['▶ Jetzt spielen','Alice','Auswahl übernehmen','Bob','Auswahl übernehmen','Überspringen','Überspringen','Jetzt starten','Alice','Strafbiere erhalten +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
+ for(const label of ['▶ Jetzt spielen','Alice','Auswahl übernehmen','Überspringen','Bob','Auswahl übernehmen','Überspringen','0,33 l','Jetzt starten','Alice','Glanzparade','Glanzparade · 1','Rückgängig','Strafbiere erhalten +1','Runde weiter','Gewinner melden','Alice','Ergebnis speichern'])await click(label);
  assert.match(msg.text,/Sieger: Alice/);
  const m=(await db.query("SELECT * FROM match_ops WHERE status='finished'")).rows[0];assert.equal(m.current_round,2);
+ assert.equal(m.beer_ml,330);
+ assert.match(msg.text,/🧤/);
+ const stats=await turboStats(null,db,{beerMl:330});
+ assert.equal(stats.rows.find(p=>p.name==='Alice').metrics.parade,1);
+ assert.equal((await turboStats(null,db,{beerMl:500})).rows.length,0);
 });
 
 test('Invited Turbo member signs in without a manual website account and loses access after revocation',async()=>{
@@ -810,7 +815,7 @@ test('Live game controls have two player columns, targeted nonnegative correctio
  await click('Leer melden');await click('Leer zurücknehmen');assert.ok(!(await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='empty_round'));
  await click('Runde weiter');assert.match(msg.text,/Alice/);assert.equal((await getMatch(id)).current_round,2);
  await click('Spiel abbrechen');assert.equal((await getMatch(id)).status,'live');assert.match(msg.text,/7 Tage/);
- await click('Verwerfen');assert.equal((await getMatch(id)).status,'live');
+ await click('Weiter zum Spiel');assert.equal((await getMatch(id)).status,'live');
  await click('Spiel abbrechen');await click('Abbruch bestätigen');assert.equal((await getMatch(id)).status,'cancelled');
  assert.ok((await metricValues(id)).some(v=>v.subject_id===sid&&v.metric==='received'));
  assert.equal((await turboStats(null)).rows.length,0);

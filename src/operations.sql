@@ -130,9 +130,10 @@ CREATE TABLE IF NOT EXISTS team_invites(
 );
 CREATE INDEX IF NOT EXISTS turbo_history ON match_ops(played_on,session_id) WHERE status='finished';
 DO $$ BEGIN
- IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='ftb_event_kind' AND conrelid='metric_events'::regclass) THEN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='ftb_event_parade' AND conrelid='metric_events'::regclass) THEN
  ALTER TABLE metric_events DROP CONSTRAINT IF EXISTS metric_events_metric_check;
- ALTER TABLE metric_events ADD CONSTRAINT ftb_event_kind CHECK(metric IN ('received','distributed','hits','empty_round','round','misses'));
+ ALTER TABLE metric_events DROP CONSTRAINT IF EXISTS ftb_event_kind;
+ ALTER TABLE metric_events ADD CONSTRAINT ftb_event_parade CHECK(metric IN ('parade','received','distributed','hits','empty_round','round','misses'));
  END IF;
 END $$;
 
@@ -255,3 +256,14 @@ BEGIN
 END $$;
 UPDATE turbo_sessions SET metrics=metrics-'misses',tiebreakers=tiebreakers-'misses' WHERE metrics ? 'misses' OR tiebreakers ? 'misses';
 UPDATE event_control SET metrics=metrics-'misses',tiebreakers=tiebreakers-'misses',turbo_tiebreakers=turbo_tiebreakers-'misses' WHERE metrics ? 'misses' OR tiebreakers ? 'misses' OR turbo_tiebreakers ? 'misses';
+ALTER TABLE match_ops ADD COLUMN IF NOT EXISTS beer_ml smallint CHECK(beer_ml IN (330,500));
+UPDATE turbo_sessions SET metrics=metrics||'["parade"]'::jsonb
+ WHERE (id IN (SELECT session_id FROM turbo_days) OR metrics ? 'distributed') AND NOT (metrics ? 'parade');
+ALTER TABLE turbo_sessions ALTER COLUMN metrics SET DEFAULT '["received","distributed","parade","hits","empty_round"]';
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='ftb_content' AND column_name='parade_migrated') THEN
+ ALTER TABLE ftb_content ADD COLUMN parade_migrated boolean NOT NULL DEFAULT true;
+ UPDATE ftb_content SET definitions=definitions||'[{"id":"parade","icon":"🧤","name":"Glanzparade","description":"Eine Glanzparade im Spiel","condition":"parade","threshold":1,"enabled":true}]'::jsonb, revision=revision+1
+ WHERE definitions IS NOT NULL AND NOT definitions @> '[{"id":"parade"}]' AND jsonb_array_length(definitions)<32;
+ END IF;
+END $$;

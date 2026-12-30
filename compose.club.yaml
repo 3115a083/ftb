@@ -25,7 +25,7 @@ x-app: &app
       max-file: "3"
 services:
   turnier:
-    labels: ["eu.beifang.ftb.control=turnier"]
+    scale: ${TURNIER_SCALE:-1}
     <<: *app
     environment:
       DATABASE_URL: postgresql://ftb_tournament:${TOURNAMENT_DB_PASSWORD:?Set TOURNAMENT_DB_PASSWORD}@db:5432/ftb_tournament
@@ -41,14 +41,14 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-0}
       PG_POOL_MAX: 4
   turbo:
-    networks: [frontend, backend, control]
+    networks: [frontend, backend]
     volumes: ["${FTB_PAGES:-./pages}:/pages"]
     <<: *app
     environment:
       DATABASE_URL: postgresql://ftb_turbo:${TURBO_DB_PASSWORD:?Set TURBO_DB_PASSWORD}@db:5432/ftb_turbo
       BOT_GATEWAY_URL: http://gateway:3000
       MINI_APP_NAME: ${TURBO_MINI_APP:-}
-      CONTROL_SECRET: ${FTB_CONTROL_SECRET:?Set FTB_CONTROL_SECRET}
+      FTB_PAGE_UPLOAD: '1'
       INSTANCE_ID: turbo
       TELEGRAM_GROUP_ID: ${TURBO_GROUP_ID:-}
       INSTANCE_SECRET: ${TURBO_SECRET:?Set TURBO_SECRET}
@@ -151,25 +151,7 @@ services:
     logging: &small-log
       driver: json-file
       options: {max-size: 5m, max-file: "2"}
-  turnier-control:
-    image: ${FTB_IMAGE:-ghcr.io/3115a083/ftb:latest}
-    command: [node, src/turnier-control.js]
-    restart: unless-stopped
-    networks: [control]
-    group_add: ["${DOCKER_GID:?Set DOCKER_GID}"]
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
-    environment:
-      CONTROL_PROJECT: ${COMPOSE_PROJECT_NAME:-ftb-deploy}
-      CONTROL_SECRET: ${FTB_CONTROL_SECRET:?Set FTB_CONTROL_SECRET}
-    read_only: true
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    pids_limit: 48
-    mem_limit: 96m
-    logging: *small-log
 networks:
-  control:
-    internal: true
   frontend:
     external: true
     name: newt

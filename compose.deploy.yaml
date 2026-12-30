@@ -25,6 +25,7 @@ x-app: &app
       max-file: "3"
 services:
   turnier:
+    scale: ${TURNIER_SCALE:-1}
     <<: *app
     ports: ["${BIND_IP:-127.0.0.1}:${TOURNAMENT_PORT:-3080}:3000"]
     environment:
