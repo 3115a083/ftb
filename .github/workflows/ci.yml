@@ -65,7 +65,7 @@ jobs:
           name: ftb-browser-smoke
           path: test-artifacts/*.png
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
       - name: Build Docker image
         run: docker build -t ftb-ci:${{ github.sha }} .
 
