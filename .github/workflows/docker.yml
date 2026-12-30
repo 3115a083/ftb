@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
   packages: write
+env:
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: "1"
+
 jobs:
   docker:
     runs-on: ubuntu-latest
