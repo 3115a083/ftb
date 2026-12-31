@@ -1171,3 +1171,35 @@ test('Team hits at empty include teammates and follow corrections, independently
  await hit(b,'minus');assert.equal(await empty(),2);
  await hit(a,'minus');assert.equal(await empty(),1);
 });
+
+test('End overview allows versioned stat fixes without reopening a game or changing its winner',async()=>{
+ const f=await fixture();await matchAction(1,f.game.id,'cancel',{reason:'Test'},key());
+ const {id}=await saveGame(3,{date:await today(),profile:'standard',beerMl:500,a:[f.alice.id],b:[f.bob.id]},key());
+ const [alice,bob]=(await getMatch(id)).roster;
+ let msg;
+ const ctl=createBotController({sendMessage:async(c,text,options)=>{msg={text,options};return{message_id:1}},answerCallbackQuery:async()=>{},deleteMessage:async()=>{}});
+ const click=data=>ctl.onCallback({id:key(),from:{id:3},data,message:{chat:{id:3,type:'private'},message_id:1}});
+ const buttons=()=>msg.options.reply_markup.inline_keyboard.flat();
+ const tap=async prefix=>{const b=buttons().find(x=>x.callback_data.startsWith(prefix));assert.ok(b,prefix+' missing '+msg.text);await click(b.callback_data)};
+ await click('winner:'+id);await tap('report_preview:');
+ assert.match(msg.text,/Team A[\s\S]*Alice[\s\S]*Team B[\s\S]*Bob/);
+ await tap('report:');
+ const done=await getMatch(id);
+ await tap('review:');await tap('review:'+id+':'+alice.id);
+ const action='adjust:'+id+':'+alice.id+':';
+ await tap(action+'hits:add');
+ assert.match(msg.text,/Treffer: 1/);
+ await assert.rejects(()=>metricAction(3,id,alice.id,'hits','add',key(),done.version),/geändert/);
+ await assert.rejects(()=>metricAction(3,id,alice.id,'hits','add',key()),/nicht verändert/);
+ await tap(action+'received:add');await tap(action+'distributed:add');await tap(action+'received:minus');
+ await tap('match:');
+ assert.match(msg.text,/Alice.*🎯1/);
+ const stats=await turboStats(null,db,{beerMl:500});
+ assert.equal(stats.rows.find(p=>p.name==='Alice').metrics.distributed,1);
+ assert.equal(stats.rows.find(p=>p.name==='Alice').metrics.received,0);
+ const updated=await getMatch(id);
+ assert.equal(updated.status,'finished');assert.equal(updated.winning_side,done.winning_side);
+ assert.equal(updated.current_round,done.current_round);
+ await assert.rejects(()=>metricAction(3,id,bob.id,'round','add',key(),updated.version),/Ungültige/);
+ await assert.rejects(()=>metricAction(3,f.game.id,alice.id,'hits','add',key(),1),/Berechtigung/);
+});

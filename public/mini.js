@@ -22,15 +22,15 @@ function draw(){
  if(state.notice)el('aside',state.notice);
  const rows=state.rows;
  let back;
- if(rows.length>8&&!state.live){
+ if(rows.length>8&&!state.live&&!rows.flat().some(b=>b.kind==='review'||b.kind==='adjust')){
   const search=el('input','');search.placeholder='Einträge filtern';
   search.oninput=()=>root.querySelectorAll('section').forEach(r=>r.hidden=!r.textContent.toLowerCase().includes(search.value.toLowerCase()));
  }
  for(const buttons of rows){
   const row=el('section','');
   if(buttons.some(b=>b.kind==='alerts')){const more=el('details','');el('summary','Benachrichtigungen',more);more.append(row)}
-  if(buttons.some(b=>b.kind==='subject'))row.className='players';
-  if(buttons.some(b=>b.kind==='metric'))row.className='score';
+  if(buttons.some(b=>['subject','review'].includes(b.kind)))row.className='players';
+  if(buttons.some(b=>['metric','adjust'].includes(b.kind)))row.className='score';
   for(const item of buttons){
    const b=el('button',item.text,row);b.disabled=!!item.disabled;
    if(item.kind==='subject'&&item.text.includes('✅'))b.className='empty';
