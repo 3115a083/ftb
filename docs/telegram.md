@@ -111,6 +111,6 @@ Ersetze `BOTNAME` durch den tatsächlichen Botnamen. Die explizite @Adressierung
 
 Sende `/live` oder `/statistik` im privaten Chat. Die Befehle lassen offene Eingaben bestehen. Das zugeordnete Thema bestimmt die Instanz, sonst gilt die letzte Auswahl unter `/instanzen`. Ohne Auswahl fragt der Bot nach. Du brauchst eine aktive Rolle in der Instanz. Ein Gruppenmitglied kann die Karten einer verbundenen Gruppe sehen. Die Mini App prüft die persönlichen Rechte erneut.
 
-`/live` aktualisiert die vorhandene Karte. Im privaten Chat gilt das bis zum Neustart oder bis die Karte aus dem Cache fällt. In verbundenen Gruppen aktiviert die Leitung mit `/updates an` zusätzlich automatische Änderungen.
+`/live` aktualisiert die vorhandene Karte. Im privaten Chat gilt das bis zum Neustart oder bis die Karte aus dem Cache fällt. In verbundenen Gruppen startet `/live` eine gemeinsame Nachricht für laufende Spiele. Sie aktualisiert sich automatisch und bleibt nach Neustarts erhalten. Ein erneutes `/live` verwendet dieselbe Nachricht. Die Leitung beendet die Anzeige mit `/live aus`. Einzelmeldungen zu Spielstart und Ergebnis über `/updates an` pausieren während der Anzeige. Mit `/updates aus` schaltet die Leitung diese Einzelmeldungen dauerhaft ab.
 
 `/statistik` zeigt im Turbo-Modus bis zu zwölf Personen der Wertung. Beispiele für Filter nach der Instanzauswahl sind `/statistik year=2026`, `/statistik day=2026-04-15`, `/statistik s=12 year=all` und `/statistik from=2025-11-01 to=2026-03-31`. Für Teamturniere zeigt der Bot die Gruppentabellen.

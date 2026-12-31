@@ -1203,3 +1203,74 @@ test('End overview allows versioned stat fixes without reopening a game or chang
  await assert.rejects(()=>metricAction(3,id,bob.id,'round','add',key(),updated.version),/Ungültige/);
  await assert.rejects(()=>metricAction(3,f.game.id,alice.id,'hits','add',key(),1),/Berechtigung/);
 });
+
+test('Group /live persists a single card for parallel matches, even after restart',async()=>{
+ const {liveCard}=await import('../src/live.js');
+ const {publishGroups}=await import('../src/groups.js');
+ const f=await fixture(),m=await getMatch(f.game.id);
+ await db.query("INSERT INTO telegram_groups(chat_id,title,enabled_by,updates) VALUES(-88,'Team',1,true)");
+ const sent=[],edits=[];
+ const bot={
+  sendMessage:async(chat,text,opts)=>{sent.push({chat,text,opts});return {message_id:sent.length};},
+  editMessageText:async(text,opts)=>{edits.push({text,opts});}
+ };
+ const ctl=createBotController(bot);
+ const run=(text,id=1)=>ctl.onMessage({from:{id},chat:{id:-88,type:'supergroup'},message_thread_id:77,text});
+ await Promise.all([run('/live'),run('/live')]);
+ assert.equal(sent.length,1);assert.match(sent[0].text,/Alice gegen Bob/);
+ await publishGroups(bot,'Start');
+ assert.equal(sent.length,1);
+ await metricAction(3,m.id,m.roster.find(x=>x.side==='A').id,'hits','add',key());
+ const other=await createTurbo(2,{sessionId:f.session.id,sideA:[{guestName:'Gast A'}],sideB:[{guestName:'Gast B'}]},key());
+ await db.query("UPDATE match_ops SET status='live' WHERE id=$1",[other.id]);
+ const restart={...bot};
+ await liveCard(restart,'Bot',-88);
+ assert.equal(edits.at(-1).opts.message_id,1);
+ assert.match(edits.at(-1).text,/Treffer 1 : 0/);
+ assert.match(edits.at(-1).text,/Gast A gegen Gast B/);
+ const n=edits.length;
+ await liveCard(restart,'Bot',-88);
+ assert.equal(edits.length,n);
+ await db.query("UPDATE match_ops SET status='cancelled'");
+ await assert.rejects(liveCard({...bot,editMessageText:async()=>{throw Error('timeout')}},'Bot',-88));
+ assert.equal(sent.length,1);
+ await liveCard({...bot,editMessageText:async()=>({missing:true})},'Bot',-88);
+ assert.equal(sent.length,2);assert.equal(sent[1].opts.message_thread_id,77);
+ assert.match(sent[1].text,/kein Spiel/);
+ await run('/live aus');
+ assert.match(edits.at(-1).text,/beendet/);
+ assert.equal(edits.at(-1).opts.message_id,2);
+ await liveCard(restart,'Bot',-88);assert.equal(edits.length,n+1);
+});
+test('Compose-only live card never authorizes a removed group',async()=>{
+ const {groupState}=await import('../src/groups.js');
+ const prev=process.env.TELEGRAM_GROUP_ID;
+ try{
+  process.env.TELEGRAM_GROUP_ID='-66';
+  const ctl=createBotController({sendMessage:async()=>({message_id:9})});
+  await ctl.onMessage({from:{id:3},chat:{id:-66,type:'group'},text:'/live'});
+  assert.equal((await groupState(-66)).live_active,true);
+  delete process.env.TELEGRAM_GROUP_ID;
+  assert.equal(await groupState(-66),null);
+ }finally{if(prev)process.env.TELEGRAM_GROUP_ID=prev;else delete process.env.TELEGRAM_GROUP_ID;}
+});
+test('Live listener coalesces scoring events into one group edit',async()=>{
+ const {listenLive}=await import('../src/live.js');
+ const f=await fixture(),m=await getMatch(f.game.id);
+ await db.query("INSERT INTO telegram_groups(chat_id,title,enabled_by) VALUES(-88,'Team',1)");
+ const sent=[],edits=[];
+ const bot={
+  sendMessage:async(chat,text)=>{sent.push(text);return {message_id:42};},
+  editMessageText:async(text,opts)=>{edits.push({text,opts});}
+ };
+ await createBotController(bot).onMessage({from:{id:3},chat:{id:-88,type:'group'},text:'/live'});
+ const close=listenLive(bot,'Bot');
+ try{
+  const subject=m.roster.find(x=>x.side==='A').id;
+  await metricAction(3,m.id,subject,'hits','add',key());
+  await metricAction(3,m.id,subject,'hits','add',key());
+  for(let n=0;n<60&&!edits.length;n++)await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(sent.length,1);assert.equal(edits.length,1);
+  assert.equal(edits[0].opts.message_id,42);assert.match(edits[0].text,/Treffer 2 : 0/);
+ }finally{close();}
+});
