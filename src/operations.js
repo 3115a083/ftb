@@ -224,11 +224,22 @@ async function correctedHit(c,event){
    WHERE e.match_id=$1 AND e.metric='empty_round' AND e.id>$2 AND e.undone_by IS NULL
    AND e.subject_id IN (SELECT id FROM match_roster WHERE match_id=$1 AND side=(SELECT side FROM match_roster WHERE id=$3))`,[event.match_id,event.id,event.subject_id]);
 }
-export async function metricAction(actorId,id,subjectId,metric,kind,key){return transact(actorId,'metric_'+kind,key,async(c,a)=>{
+export function mayReview(a,m){
+ return ['pending','finished'].includes(m.status)&&
+   (LEADS.includes(a.role)||!!m.profile||(m.status==='pending'&&String(m.helper_id)===String(a.telegram_id)));
+}
+export async function metricAction(actorId,id,subjectId,metric,kind,key,reviewVersion){return transact(actorId,(reviewVersion===undefined?'metric_':'metric_review_')+kind,key,async(c,a)=>{
  const m=await getMatch(id,c),privileged=!!m.profile||LEADS.includes(a.role);
  if(m.profile)requireThat((await one(c,'SELECT mode FROM event_control')).mode==='turbo','Erfassung für diesen Spieltag deaktiviert.');
  if(!privileged&&m.game_id)await checkHelper(c,actorId,m);
- requireThat(['live','correction'].includes(m.status),'Statistiken können jetzt nicht verändert werden.');
+ const review=reviewVersion!==undefined;
+ if(review){
+  requireThat(mayReview(a,m),'Keine Berechtigung zur Statistikkorrektur.');
+  requireThat(m.version===reviewVersion,'Spiel inzwischen geändert. Endübersicht erneut öffnen.');
+  requireThat(['hits','received','distributed','parade'].includes(metric)&&['add','minus'].includes(kind),'Ungültige Statistikkorrektur.');
+  requireThat((await one(c,'SELECT mode FROM event_control WHERE id=1')).mode===(m.session_id?'turbo':'classic'),'Andere Instanz.');
+  await c.query('UPDATE match_ops SET version=version+1 WHERE id=$1',[id]);
+ }else requireThat(['live','correction'].includes(m.status),'Statistiken können jetzt nicht verändert werden.');
  if(kind==='undo'){
   const event=await one(c,'SELECT * FROM metric_events WHERE match_id=$1 AND actor_id=$2 AND undone_by IS NULL ORDER BY id DESC LIMIT 1',[m.id,String(actorId)]);requireThat(event,'Keine eigene Eingabe zum Zurücknehmen.');
   requireThat(controller(a,m)||(m.session_id&&m.roster.some(x=>x.person_id&&x.person_id===a.person_id)),'Keine Erfassungsberechtigung.');
@@ -260,14 +271,14 @@ export async function metricAction(actorId,id,subjectId,metric,kind,key){return 
   if(kind==='minus'){
    await correctedHit(c,event);
    const rest=event.amount-1;const remaining=await one(c,'SELECT id FROM metric_events WHERE match_id=$1 AND subject_id=$2 AND metric=$3 AND undone_by IS NULL LIMIT 1',[m.id,subject.id,metric]);
-   if(rest>0||!remaining)await c.query('INSERT INTO metric_events(match_id,subject_id,metric,amount,actor_id,round_no) VALUES($1,$2,$3,$4,$5,$6)',[m.id,subject.id,metric,rest,String(actorId),event.round_no||m.current_round]);
+   if(rest>0||!remaining)await c.query('INSERT INTO metric_events(match_id,subject_id,metric,amount,actor_id,round_no) VALUES($1,$2,$3,$4,$5,$6)',[m.id,subject.id,metric,rest,String(actorId),event.round_no??(review?null:m.current_round)]);
   }
   return {id:m.id,audit:{eventId:event.id,subjectId:subject.id,metric,kind}};
  }
  if(metric==='empty_round')requireThat(kind==='add','Leer muss in einer Runde gemeldet werden.');
  if(metric==='empty_round')requireThat(!(await c.query("SELECT id FROM metric_events WHERE match_id=$1 AND subject_id=$2 AND metric='empty_round' AND undone_by IS NULL",[m.id,subject.id])).rowCount,'Leer bereits gemeldet. Wähle Leer zurücknehmen.');
  const amount=kind==='zero'?0:metric==='empty_round'?(await one(c,`SELECT coalesce(sum(e.amount),0)::int n FROM metric_events e JOIN match_roster r ON r.id=e.subject_id WHERE e.match_id=$1 AND r.side=$2 AND e.metric='hits' AND e.undone_by IS NULL`,[m.id,subject.side])).n:1;
- await c.query('INSERT INTO metric_events(match_id,subject_id,metric,amount,actor_id,round_no) VALUES($1,$2,$3,$4,$5,$6)',[m.id,subject.id,metric,amount,String(actorId),m.current_round]);
+ await c.query('INSERT INTO metric_events(match_id,subject_id,metric,amount,actor_id,round_no) VALUES($1,$2,$3,$4,$5,$6)',[m.id,subject.id,metric,amount,String(actorId),review?null:m.current_round]);
  return {id:m.id,audit:{subjectId:subject.id,metric,amount}};
 });}
 export async function metricValues(id,c=db){return (await c.query(`SELECT subject_id,metric,sum(amount)::float AS total,count(*)::int AS entries FROM metric_events WHERE match_id=$1 AND undone_by IS NULL AND metric NOT IN ('round','misses') GROUP BY subject_id,metric`,[id])).rows;}

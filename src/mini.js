@@ -5,7 +5,7 @@ import {events} from './transactions.js';
 import {actor} from './operations.js';
 import {verifyTelegram} from './telegram-auth.js';
 const key=()=>randomBytes(24).toString('hex');
-const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>FTB</title><link rel="stylesheet" href="/assets/mini.css?v=2"><main>Verbindung wird hergestellt …</main><script src="https://telegram.org/js/telegram-web-app.js"></script><script src="/assets/mini.js?v=2"></script></html>';
+const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>FTB</title><link rel="stylesheet" href="/assets/mini.css?v=2"><main>Verbindung wird hergestellt …</main><script src="https://telegram.org/js/telegram-web-app.js"></script><script src="/assets/mini.js?v=3"></script></html>';
 export function installMini(app,current,now=Date.now){
  const sessions=new Map();
  let generation=0;
@@ -79,9 +79,9 @@ export function installMini(app,current,now=Date.now){
     if(typeof input!=='string'||input.length>4000||input.trim().startsWith('/')||!s.controller.drafts.size)return res.sendStatus(400);
     await s.controller.onMessage({...message,text:input});
    }else{
-    const data=init?s.view:refresh?(/^(match|subject):/.test(s.view)?s.view:'home'):s.actions.get(action);
+    const data=init?s.view:refresh?(/^(match|subject|review):/.test(s.view)?s.view:'home'):s.actions.get(action);
     if(!data)return res.sendStatus(400);
-    s.view=data.startsWith('metric:')?'subject:'+data.split(':').slice(1,3).join(':'):data;
+    s.view=data.startsWith('adjust:')?'review:'+data.split(':').slice(1,3).join(':'):data.startsWith('metric:')?'subject:'+data.split(':').slice(1,3).join(':'):data;
     await s.controller.onCallback({id:key(),message,from,data});
    }
    if(!s.screen)return res.sendStatus(409);
