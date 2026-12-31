@@ -30,7 +30,7 @@ export async function queueGame(c,m,action){
  [m.id,[m.helper_id,m.reporter_id,m.coordinator_id].filter(Boolean)])).rows.map(x=>x.telegram_id);
  await queuePrivate(c,category,body,members,m);
  await c.query(`INSERT INTO tg_outbox(chat,category,body,binding,match_id,version)
- SELECT chat_id,$1,$2,binding_id,$3,$4 FROM telegram_groups WHERE updates`,[category,body,m.id,m.version]);
+ SELECT chat_id,$1,$2,binding_id,$3,$4 FROM telegram_groups WHERE updates AND NOT live_active`,[category,body,m.id,m.version]);
  // A new daily participation record requires a strictly higher number than on any other day this year.
  if(final&&m.session_id&&action!=='fix'){
   const record=await c.query(`WITH counts AS (SELECT played_on,count(*) AS n FROM match_ops
@@ -53,7 +53,7 @@ export async function deliverOne(bot,c=db){
   const {telegramHeading,groupState,groupStatistics}=await import('./groups.js');
   const group=Number(job.chat)<0;
   const target=group?await groupState(job.chat):(await c.query("SELECT * FROM staff WHERE telegram_id=$1 AND role<>'revoked'",[job.chat])).rows[0];
-  const permitted=group?target?.updates&&target.binding_id===job.binding:target?.role===job.role&&target?.auth_epoch===job.epoch&&target?.notify_games&&selected(target.notification_prefs,job.category);
+  const permitted=group?target?.updates&&!target.live_active&&target.binding_id===job.binding:target?.role===job.role&&target?.auth_epoch===job.epoch&&target?.notify_games&&selected(target.notification_prefs,job.category);
   const valid=!job.match_id||(await c.query(`SELECT 1 FROM match_ops WHERE id=$1 AND
    (session_id IS NOT NULL)=(SELECT mode='turbo' FROM event_control WHERE id=1) AND
    CASE WHEN $2='starts' THEN status='live' WHEN $2 IN ('results','records') THEN status='finished' AND version=$3
