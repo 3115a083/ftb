@@ -79,7 +79,7 @@ export async function createGateway({bot,pool,instances,request=fetch}){
    try{result=method==="sendMessage"?await sendPlain(bot,...args):await bot[method](...args)}catch(e){
     const reason=e.response?.body?.description||'';
     if(method==='editMessageText'&&/message is not modified/i.test(reason))return res.json({result:true});
-    if(method==='editMessageText'&&/message to edit not found|message can.t be edited/i.test(reason))return res.json({result:{missing:true}});
+    if(method==='editMessageText'&&/message to edit not found/i.test(reason))return res.json({result:{missing:true}});
     if(method!=='sendMessage'||!args[2]?.message_thread_id||Number(args[0])<=0||!/message thread not found/i.test(e.response?.body?.description||''))throw e;
     const old=(await pool.query('DELETE FROM ftb_topics WHERE chat=$1 AND thread=$2 RETURNING instance,title',[args[0],args[2].message_thread_id])).rows[0];
     if(!old)throw e;

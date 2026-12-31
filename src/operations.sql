@@ -267,3 +267,12 @@ DO $$ BEGIN
  WHERE definitions IS NOT NULL AND NOT definitions @> '[{"id":"parade"}]' AND jsonb_array_length(definitions)<32;
  END IF;
 END $$;
+
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='telegram_groups' AND column_name='live_active') THEN
+   ALTER TABLE telegram_groups ADD COLUMN live_active boolean NOT NULL DEFAULT false;
+   UPDATE telegram_groups SET live_active=true WHERE updates AND live_message IS NOT NULL;
+ END IF;
+END $$;
+ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS live_thread bigint;
+ALTER TABLE telegram_groups ADD COLUMN IF NOT EXISTS compose_only boolean NOT NULL DEFAULT false;

@@ -9,6 +9,7 @@ export const pinnedGroup=()=>String(process.env.TELEGRAM_GROUP_ID||'');
 export async function groupState(chatId){
  const chat=String(chatId);if(pinnedGroup()&&pinnedGroup()!==chat)return null;
  const row=(await db.query('SELECT * FROM telegram_groups WHERE chat_id=$1',[chat])).rows[0];
+ if(row?.compose_only&&pinnedGroup()!==chat)return null;
  return row||(pinnedGroup()===chat?{chat_id:chat,control_enabled:true,updates:false,pinned:true}:null);
 }
 export async function telegramHeading(text){
@@ -30,8 +31,8 @@ export async function groupMessage(bot,m){
  if(cmd[1]==='ftb_verbinden'){
   requireThat(!pinnedGroup()||pinnedGroup()===chat,'Diese Instanz ist per Compose an eine andere Gruppe gebunden.');
   const token=args.trim().split(/\s+/).at(-1);requireThat(/^[a-f0-9]{36}$/.test(token||''),'Verbindungscode im privaten Bot unter Gruppen & Updates erstellen.');
-  await transact(user,'group_bound','group:'+chat+':'+m.message_id,async(c,a)=>{requireThat(LEADS.includes(a.role),'Nur Turnierleitung darf die Gruppe verbinden.');const invite=(await c.query('DELETE FROM group_invites WHERE token_hash=$1 AND created_by=$2 AND expires_at>now() RETURNING token_hash',[hash(token),user])).rows[0];requireThat(invite,'Verbindungscode ungültig oder abgelaufen.');await c.query('INSERT INTO telegram_groups(chat_id,title,enabled_by) VALUES($1,$2,$3) ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title,enabled_by=EXCLUDED.enabled_by',[chat,String(m.chat.title||'Gruppe').slice(0,100),user]);return {audit:{chat}};});
-  await bot.deleteMessage(m.chat.id,m.message_id).catch(()=>{});await bot.sendMessage(m.chat.id,await telegramHeading('✅ Gruppe verbunden. /statistik zeigt freigegebene Ergebnisse. /steuerung an aktiviert die Spielsteuerung für berechtigte Mitglieder. /updates an aktiviert automatische Updates. /live öffnet die Spielkarte. /ftb_trennen beendet die Verbindung.'),m.is_topic_message?{message_thread_id:m.message_thread_id}:{});return {groupBound:true};
+  await transact(user,'group_bound','group:'+chat+':'+m.message_id,async(c,a)=>{requireThat(LEADS.includes(a.role),'Nur Turnierleitung darf die Gruppe verbinden.');const invite=(await c.query('DELETE FROM group_invites WHERE token_hash=$1 AND created_by=$2 AND expires_at>now() RETURNING token_hash',[hash(token),user])).rows[0];requireThat(invite,'Verbindungscode ungültig oder abgelaufen.');await c.query('INSERT INTO telegram_groups(chat_id,title,enabled_by) VALUES($1,$2,$3) ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title,enabled_by=EXCLUDED.enabled_by,compose_only=false',[chat,String(m.chat.title||'Gruppe').slice(0,100),user]);return {audit:{chat}};});
+  await bot.deleteMessage(m.chat.id,m.message_id).catch(()=>{});await bot.sendMessage(m.chat.id,await telegramHeading('✅ Gruppe verbunden. /statistik zeigt freigegebene Ergebnisse. /steuerung an aktiviert die Spielsteuerung für berechtigte Mitglieder. /updates an aktiviert automatische Updates. /live bündelt alle Spiele in einer Nachricht. /live aus beendet die Anzeige. /ftb_trennen beendet die Verbindung.'),m.is_topic_message?{message_thread_id:m.message_thread_id}:{});return {groupBound:true};
  }
  const group=await groupState(chat);if(!group)return;
  if(cmd[1]==='statistik')return bot.sendMessage(m.chat.id,await telegramHeading((await groupStatistics()).slice(0,3900)));
@@ -49,4 +50,4 @@ export async function groupMessage(bot,m){
  const reply=result?'🔕 Gruppe getrennt.':command==='steuerung'?(enabled?'✅ Spielsteuerung aktiv. /ftb öffnet die Spielübersicht. Alle Aktionen prüfen die persönliche Rolle.':'🔒 Spielsteuerung deaktiviert.'):(enabled?'🔔 Automatische Spielupdates aktiviert.':'🔕 Automatische Updates deaktiviert.');
  await bot.sendMessage(m.chat.id,await telegramHeading(reply));return result;
 }
-export async function publishGroups(bot,text,{statistics=false}={}){const groups=(await db.query('SELECT chat_id FROM telegram_groups WHERE updates')).rows.filter(g=>!pinnedGroup()||String(g.chat_id)===pinnedGroup());if(!groups.length)return;const summary=statistics?'\n\n'+await groupStatistics():'';const message=await telegramHeading((text+summary).slice(0,3900));await Promise.allSettled(groups.map(g=>bot.sendMessage(g.chat_id,message)));}
+export async function publishGroups(bot,text,{statistics=false}={}){const groups=(await db.query('SELECT chat_id FROM telegram_groups WHERE updates AND NOT live_active AND (NOT compose_only OR chat_id::text=$1)',[pinnedGroup()])).rows.filter(g=>!pinnedGroup()||String(g.chat_id)===pinnedGroup());if(!groups.length)return;const summary=statistics?'\n\n'+await groupStatistics():'';const message=await telegramHeading((text+summary).slice(0,3900));await Promise.allSettled(groups.map(g=>bot.sendMessage(g.chat_id,message)));}

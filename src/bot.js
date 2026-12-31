@@ -400,8 +400,8 @@ export function createBotController(bot,{username}={}){
    lead(a);const x=await getMatch(num(p[1]));requireThat(x.game_id&&['planned','assigned'].includes(x.status),'Gäste nur vor Spielbeginn bei Teambegegnungen ändern.');return simple(chat,id,'Gäste für diese Teambegegnung',[{key:'guestA',label:sideName(x,'A')+': Gästenamen durch Komma trennen',optional:true},{key:'guestB',label:sideName(x,'B')+': Gästenamen durch Komma trennen',optional:true}],(v,k)=>setup(id,'classic_guests',{id:x.id,version:x.version,guestA:guestList(v.guestA),guestB:guestList(v.guestB)},k),{initial:{guestA:x.roster.filter(r=>r.side==='A'&&r.guest_name).map(r=>r.guest_name).join(', '),guestB:x.roster.filter(r=>r.side==='B'&&r.guest_name).map(r=>r.guest_name).join(', ')}});
   }
   if(p[0]==='groupsettings'){lead(a);return send(chat,'Gruppen & Updates',[[button('Gruppe verbinden','groupinvite')],[button('? So funktioniert es','grouphelp')]],back('manage'));}
-  if(p[0]==='grouphelp')return send(chat,'Gruppen erhalten nur freigegebene Statistiken und auf Wunsch Spielstarts sowie freigegebene Ergebnisse. Erstelle einen Verbindungscode und sende ihn selbst in der Gruppe. /steuerung an erlaubt Spielaktionen für freigegebene Personen. Einstellungen bleiben privat. Codes gelten zehn Minuten und einmal. /updates an oder aus steuert Meldungen. /ftb_trennen trennt die Gruppe. Verwaltung und Geheimnisse bleiben privat.',[back('groupsettings')]);
-  if(p[0]==='groupinvite'){lead(a);const token=await inviteGroup(id,'callback:'+q.id),instance=process.env.INSTANCE_ID||'local';return send(chat,`Füge den Bot zur Gruppe hinzu und sende dort selbst:\n/ftb_verbinden${username?'@'+username:''} ${instance} ${token}\n\nGilt einmal und zehn Minuten. Danach /statistik oder /updates an.`,[back('groupsettings')]);}
+  if(p[0]==='grouphelp')return send(chat,'Gruppen erhalten nur freigegebene Statistiken und auf Wunsch Spielstarts sowie freigegebene Ergebnisse. Erstelle einen Verbindungscode und sende ihn selbst in der Gruppe. /steuerung an erlaubt Spielaktionen für freigegebene Personen. Einstellungen bleiben privat. Codes gelten zehn Minuten und einmal. /live bündelt laufende Spiele automatisch in einer Nachricht. /live aus beendet die Anzeige. /updates an oder aus steuert Einzelmeldungen außerhalb der Live-Anzeige. /ftb_trennen trennt die Gruppe. Verwaltung und Geheimnisse bleiben privat.',[back('groupsettings')]);
+  if(p[0]==='groupinvite'){lead(a);const token=await inviteGroup(id,'callback:'+q.id),instance=process.env.INSTANCE_ID||'local';return send(chat,`Füge den Bot zur Gruppe hinzu und sende dort selbst:\n/ftb_verbinden${username?'@'+username:''} ${instance} ${token}\n\nGilt einmal und zehn Minuten. Danach /live für die automatische Anzeige oder /statistik für Ergebnisse.`,[back('groupsettings')]);}
   if(p[0]==='people'){
    lead(a);const pageIndex=num(p[1]||0);const people=await db.query('SELECT p.*,t.name team FROM people p LEFT JOIN teams t ON t.id=p.team_id ORDER BY p.id');return send(chat,'Teilnehmer und Teammitgliedschaften',[...people.rows.slice(pageIndex*8,pageIndex*8+8).map(x=>[button(x.name+(x.team?' · '+x.team:''),`person:${x.id}`)]),[button('Person hinzufügen','person_add'),button('Mehrere importieren','bulk:people')],...pagination('people',pageIndex,people.rows.length),back('manage')]);
   }
@@ -499,7 +499,12 @@ export function createBotController(bot,{username}={}){
     if(isGroup(m.chat)){
      if(!await groupState(chat))return reply('Diese Gruppe ist nicht verbunden.');
     }else if(String(chat)!==String(m.from.id)||!await actor(m.from.id))return reply('Keine Berechtigung für diese Instanz. Bitte die Leitung um Zugang.');
-    if(query[1]==='live')return await liveCard(bot,username,chat,true,options);
+    if(query[1]==='live'){
+     if(!isGroup(m.chat))return await liveCard(bot,username,chat,true,options);
+     const stop=query[3]?.trim()==='aus';
+     if(stop&&!LEADS.includes((await actor(m.from.id))?.role))return reply('Nur die Leitung kann die Live-Anzeige beenden.');
+     return await liveCard(bot,username,chat,true,options,{stop,user:m.from.id,title:m.chat.title});
+    }
     const filter={};
     for(const part of (query[3]||'').split(/\s+/).filter(Boolean)){
      const pair=/^(year|day|from|to|s)=(\d{4}-\d{2}-\d{2}|\d{1,9}|all)$/.exec(part);
@@ -571,5 +576,5 @@ export async function startBot(){
  let stopInbox;
  if(!remote){await bot.setMyCommands([{command:'live',description:'Laufende Spiele'},{command:'statistik',description:'Freigegebene Ergebnisse'},{command:'start',description:'Übersicht und offene Aufgaben'},{command:'spiele',description:'Meine Spiele'},{command:'turnier',description:'Turnier verwalten'},{command:'verwaltung',description:'Zugänge & Einstellungen'},{command:'abbrechen',description:'Dialog verwerfen'}]).catch(()=>{});stopInbox=await startInbox({pool:db,bot,identity:me,secret:process.env.TELEGRAM_BOT_TOKEN,controller});}
  const closeDelivery=startDelivery(bot);
- listenLive(bot,me.username);void controller.refreshPins().catch(()=>{});return {bot,controller,username:me.username,stop:async()=>{closeDelivery();await stopInbox?.()}};
+ const closeLive=listenLive(bot,me.username);void controller.refreshPins().catch(()=>{});return {bot,controller,username:me.username,stop:async()=>{closeLive();closeDelivery();await stopInbox?.()}};
 }
